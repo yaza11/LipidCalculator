@@ -249,7 +249,7 @@ def parse_formula(s: str) -> CompoundDict:
 
 class CompoundDict:
     """Wrapper around dicts."""
-    _elements_sorting = set('C H O N P S'.split())
+    _elements_sorting: list = 'C H'.split()
     _check_elements: bool = True
 
     def __init__(
@@ -349,7 +349,11 @@ class CompoundDict:
             _has_neg_charge = False
         elif _has_neg_charge := ('-' in _els):
             _els.remove('-')
-        que = (self._elements_sorting & _els) | (_els - self._elements_sorting)
+        if 'C' in _els:
+            que = [el for el in self._elements_sorting if el in _els] + sorted(
+                el for el in _els if el not in self._elements_sorting)
+        else:
+            que = sorted(_els)
         for el in que:
             ct = self.composition[el]
             if (is_pos := (ct > 0)) and (ct == 1):
@@ -387,34 +391,57 @@ class CompoundDict:
         return out
 
     @property
+    def charge(self) -> int | float:
+        """Number of charges (negative for anions), 0 for neutral compounds"""
+        return self.composition.get('+', 0) - self.composition.get('-', 0)
+
+    @property
+    def atoms(self) -> dict[str, float | int]:
+        """Composition without the charge"""
+        return {el: n for el, n in self.composition.items() if el not in ('+', '-')}
+
+    @property
     def DBE(self):
-        if any(el not in EL_TO_DBE for el in self.composition.keys()):
+        """(Ring and) double bond equivalent of the atoms (the charge is ignored, so even-electron ions have
+        half-integer values)"""
+        atoms = self.atoms
+        if any(el not in EL_TO_DBE for el in atoms):
             raise ValueError(f'some elements not in DBE table')
-        return 1. + sum(el_count * EL_TO_DBE[el] for el, el_count in self.composition.items() if el in EL_TO_DBE)
+        return 1. + sum(el_count * EL_TO_DBE[el] for el, el_count in atoms.items())
 
     @property
     def is_lewis(self) -> bool:
-        # valence (number of electrons in outer shells) must be even
-        return (sum([ct * VALENCE_ELECTRONS[el] for el, ct in self.composition.items()]) % 2) == 0
+        # number of electrons in outer shells must be even (ions: valence electrons of the atoms minus the charge)
+        return (sum([ct * VALENCE_ELECTRONS[el] for el, ct in self.atoms.items()]) - self.charge) % 2 == 0
 
     @property
     def is_senior(self) -> bool:
-        # conditions:
-        V = sum([SENIOR_VALENCES[el] * el_count for el, el_count in self.composition.items()])
+        # conditions (on the atoms, the charge is ignored):
+        atoms = self.atoms
+        if not atoms:
+            return False
+        V = sum([SENIOR_VALENCES[el] * el_count for el, el_count in atoms.items()])
         # total valence must be even
         if not (V % 2) == 0:
             return False
 
         # highest valence atom must find enough partners
-        v_max = max([SENIOR_VALENCES[el] for el in self.composition.keys()])
+        v_max = max([SENIOR_VALENCES[el] for el in atoms])
         if not (V >= 2 * v_max):
             return False
 
         # connecting n atoms requires at least (n - 1) bonds
-        n = sum(self.composition.values())
+        n = sum(atoms.values())
         if not (V >= 2 * (n - 1)):
             return False
         return True
+
+    @property
+    def mz(self) -> float:
+        """m/z of a charged compound (the mass includes the removed or added electrons)"""
+        if not self.charge:
+            raise ValueError(f'{self.formula} is not charged')
+        return self.mass / abs(self.charge)
 
     def __add__(self, other: Self) -> Self:
         new_dict = self.composition.copy()
@@ -488,6 +515,35 @@ class CompoundDict:
 
     def copy(self) -> Self:
         return self.__class__(self.composition.copy())
+
+
+def hill_formula(cd: CompoundDict | dict[str, int] | str, with_charge: bool = False) -> str:
+    """
+    Formula in Hill notation (C, H, then alphabetical; without C alphabetical), e.g. C5H15NO4P. with_charge: the
+    charge is appended (C5H15NO4P+, C10H20O2+2), otherwise it is dropped.
+    """
+    if isinstance(cd, dict):
+        comp = cd
+    elif isinstance(cd, CompoundDict):
+        comp = cd.composition
+    elif isinstance(cd, str):
+        comp = CompoundDict(cd).composition
+    else:
+        raise ValueError('cd must be either a str, dict or CompoundDict')
+    charge = comp.get('+', 0) - comp.get('-', 0)
+    comp = {el: n for el, n in comp.items() if el not in ('+', '-') and n != 0}
+    if 'C' in comp:
+        els = sorted(comp, key=lambda el: (el != 'C', el != 'H', el))
+    else:
+        els = sorted(comp)
+    out = ''
+    for el in els:
+        n = comp[el]
+        n = int(n) if float(n).is_integer() else n
+        out += el + (str(n) if n != 1 else '')
+    if with_charge and charge:
+        out += ('+' if charge > 0 else '-') + (str(abs(int(charge))) if abs(charge) != 1 else '')
+    return out
 
 
 def parse_equation(eq: str, check_elements: bool = True) -> CompoundDict:
