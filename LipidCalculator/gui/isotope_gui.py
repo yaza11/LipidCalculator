@@ -6,15 +6,13 @@ from tkinter import ttk
 import numpy as np
 
 from LipidCalculator.isotopes.isotope_pattern import IsotopePattern, direct_predict_d13C
+from LipidCalculator.isotopes.isotopes import C13_DISTANCE as DELTA_C13
 from LipidCalculator.gui.common import (
     PAD, NEUTRAL, PlotCanvas, ResultTable, add_labeled, adduct_combobox, hill_formula,
     ion_composition, parse_adduct, parse_formula, run_in_thread, show_error
 )
 
 COLUMNS: list[str] = ['Peak', 'm/z', 'Rel. intensity (%)', 'Fraction']
-
-# mass difference between 13C and 12C
-DELTA_C13: float = 1.003355
 
 
 def parse_peak_list(text: str) -> tuple[list[float], list[float]]:

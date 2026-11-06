@@ -1,12 +1,14 @@
 """Given a formula, predict the isotope pattern"""
-from typing import Iterable, OrderedDict, Self, Literal
+from typing import Iterable, OrderedDict, Self, Literal, TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 from IsoSpecPy import ParseFormula, IsoDistribution, IsoTotalProb
 from matplotlib import pyplot as plt
-from msIO import PeakList
 from scipy.optimize import least_squares, OptimizeResult, minimize
+
+if TYPE_CHECKING:  # only for type hints, the isotope patterns (and the formula search) don't need msIO
+    from msIO import PeakList
 
 from LipidCalculator import CompoundDict
 from LipidCalculator.consts import m_e
@@ -185,30 +187,32 @@ class IsotopePattern:
     @classmethod
     def from_formula(
             cls,
-            formula: str,
-            adduct: str = None,
+            formula: str | CompoundDict | dict[str, int],
+            adduct: str | Adduct = None,
             mass_accuracy: float = None,
             mass_resolution: int = None,
             merge_method: Literal['weighted_average', 'none'] = 'none'
     ) -> Self:
-        formula: CompoundDict = CompoundDict(formula)
+        """
+        Isotope pattern of the molecule (masses) or, with an adduct or a charged formula (e.g. the formula of a fragment
+        ion C5H15NO4P+), of the ion (m/z). With merge_method 'weighted_average', isotopologues closer than mass_accuracy
+        (Da) or the mass resolution are merged.
+        """
+        if isinstance(formula, CompoundDict):
+            formula = formula.copy()
+        else:
+            formula: CompoundDict = CompoundDict(formula)
         if adduct is not None:
             # multiply formula by multiplicity and add adduct elements
-            adduct: Adduct = Adduct(adduct)
-            formula: CompoundDict = formula * adduct.multiplicity + adduct.composition
-            # remove charge
-            n_electrons = -adduct.charge
-            if '+' in formula.composition:
-                formula.composition.pop('+')
-            if '-' in formula.composition:
-                formula.composition.pop('-')
+            adduct: Adduct = adduct if isinstance(adduct, Adduct) else Adduct(adduct)
+            formula: CompoundDict = adduct.ion_composition(formula)
+        charge = formula.charge
 
-        ms1 = IsoTotalProb(formula=formula.formula, prob_to_cover=.9999)
-        # shift/scale masses according to adduct
+        ms1 = IsoTotalProb(formula=CompoundDict(formula.atoms).formula, prob_to_cover=.9999)
+        # shift/scale masses according to the charge (removed or added electrons)
         masses = list(ms1.masses)
-        if adduct is not None:
-            # add shift and factor from adduct
-            mzs = [(mass + m_e * n_electrons) / abs(n_electrons) for mass in masses]
+        if charge:
+            mzs = [(mass - m_e * charge) / abs(charge) for mass in masses]
         else:
             mzs = masses
 
@@ -419,7 +423,7 @@ class IsoPatternFit:
 
 
 def predict_deltas_for_ms1(
-        ms1_pattern: PeakList,
+        ms1_pattern: "PeakList",
         formula: str,
         adduct_type,
         atoms_to_fit: list[str],

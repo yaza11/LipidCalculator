@@ -11,6 +11,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
 from LipidCalculator import Adduct, CompoundDict
+from LipidCalculator.compound_creation.formula_parser import hill_formula  # noqa: F401 (used by the GUI modules)
 
 logger = logging.getLogger(__name__)
 
@@ -55,29 +56,7 @@ def ion_composition(formula: str | CompoundDict, adduct: Adduct | None) -> Compo
     cd = CompoundDict(formula) if isinstance(formula, str) else formula.copy()
     if adduct is None:
         return cd
-    cd = cd * adduct.multiplicity + adduct.composition
-    for sign in '+-':
-        cd.composition.pop(sign, None)
-    if any(v < 0 for v in cd.composition.values()):
-        raise ValueError(f'adduct {adduct} cannot be formed from {hill_formula(formula)}')
-    return cd
-
-
-def hill_formula(cd: CompoundDict | str) -> str:
-    """Format composition in Hill notation (C, H, then alphabetical)"""
-    if isinstance(cd, str):
-        cd = CompoundDict(cd)
-    comp = {el: n for el, n in cd.composition.items() if el not in ('+', '-') and n != 0}
-    if 'C' in comp:
-        els = sorted(comp, key=lambda el: (el != 'C', el != 'H', el))
-    else:
-        els = sorted(comp)
-    out = ''
-    for el in els:
-        n = comp[el]
-        n = int(n) if float(n).is_integer() else n
-        out += el + (str(n) if n != 1 else '')
-    return out
+    return CompoundDict(adduct.ion_composition(cd).atoms)
 
 
 def run_in_thread(

@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import pandas as pd
 import os
 
@@ -113,6 +115,7 @@ def get_all_isotopes(element: str) -> list[Isotope]:
     return isotopes
 
 
+@lru_cache(maxsize=None)  # the table lookup is slow and called for every element of every mass calculation
 def isotope_mass(element: str, monoisotopic: bool = True) -> float:
     if monoisotopic:
         iso = Isotope(element)
@@ -122,6 +125,10 @@ def isotope_mass(element: str, monoisotopic: bool = True) -> float:
             'cannot specify isotope when not using monoisotopic elements'
         isos = get_all_isotopes(element)
         return sum([iso.mass * iso.ratio for iso in isos])
+
+
+# distance of the M+1 (13C) from the monoisotopic peak
+C13_DISTANCE: float = isotope_mass('C[13]') - isotope_mass('C')
 
 
 if __name__ == '__main__':

@@ -45,7 +45,8 @@ class FormulaGeneratorFrame(ttk.Frame):
         inputs = ttk.LabelFrame(self, text='Input', padding=PAD)
         inputs.grid(row=0, column=0, sticky='nsw', padx=(0, PAD * 2))
 
-        mz_entry = add_labeled(inputs, 0, 'm/z (or neutral mass)', ttk.Entry(inputs, textvariable=self.mz_var, width=14))
+        mz_entry = add_labeled(inputs, 0, 'm/z (or neutral mass)',
+                               ttk.Entry(inputs, textvariable=self.mz_var, width=14))
         mz_entry.bind('<Return>', lambda _: self.run())
         add_labeled(inputs, 1, 'Adduct', adduct_combobox(inputs, self.adduct_var))
 
@@ -54,7 +55,8 @@ class FormulaGeneratorFrame(ttk.Frame):
         ttk.Combobox(tol_frame, textvariable=self.tol_unit_var, values=['ppm', 'mDa'], width=5,
                      state='readonly').pack(side='left', padx=(PAD, 0))
         add_labeled(inputs, 2, 'Tolerance', tol_frame)
-        add_labeled(inputs, 3, 'Max. candidates', ttk.Spinbox(inputs, from_=1, to=200, textvariable=self.n_var, width=7))
+        add_labeled(inputs, 3, 'Max. candidates',
+                    ttk.Spinbox(inputs, from_=1, to=200, textvariable=self.n_var, width=7))
 
         dbe_frame = ttk.Frame(inputs)
         ttk.Entry(dbe_frame, textvariable=self.dbe_min_var, width=5).pack(side='left')

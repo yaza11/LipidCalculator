@@ -1,7 +1,7 @@
 """Different tools use varying formats to report adducts"""
-from typing import Literal
+from typing import Literal, Self
 
-from LipidCalculator.compound_creation.formula_parser import CompoundDict, parse_equation, NEG_SIGN
+from LipidCalculator.compound_creation.formula_parser import CompoundDict, parse_equation, NEG_SIGN, hill_formula
 from LipidCalculator.consts import m_e
 
 
@@ -165,6 +165,21 @@ class Adduct:
     def mz_to_mass(self, mz: float):
         # inverse of mass_to_mz, so the absolute charge is needed here as well
         return (mz * abs(self.charge) - self.mass) / self.multiplicity
+
+    @classmethod
+    def from_charge(cls, charge: int) -> Self:
+        """Ion of the unchanged atoms, only electrons removed or added ([M]+, [M]2+, [M]-), e.g. for fragment ions whose
+        composition is the composition of the ion"""
+        return cls.from_props(1, charge, CompoundDict({'+': charge}))
+
+    def ion_composition(self, formula: str | CompoundDict) -> CompoundDict:
+        """Composition of the ion including the charge, e.g. C2H6O and [M+H]+ --> C2H7O+"""
+        molecule = CompoundDict(formula) if isinstance(formula, str) else formula
+        ion = molecule * self.multiplicity + self.composition
+        if any(count < 0 for el, count in ion.composition.items() if el not in ('+', '-')):
+            adduct_name = getattr(self, "adduct", None) or self
+            raise ValueError(f'adduct {adduct_name} cannot be formed from {hill_formula(molecule)}')
+        return ion
 
 
 if __name__ == '__main__':
