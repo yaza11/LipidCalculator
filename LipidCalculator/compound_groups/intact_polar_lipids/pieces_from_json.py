@@ -53,6 +53,14 @@ def implicit_chain(mol, placeholder_idx: int) -> tuple[int, int]:
     return len(carbons), n_double_bonds
 
 
+def chain_targets(smiles: str) -> list[tuple[int, int]]:
+    """implicit_chain (carbons, double bonds) of each chain placeholder of the piece, in SMILES order"""
+    from rdkit import Chem
+
+    mol = Chem.MolFromSmiles(smiles)
+    return [implicit_chain(mol, a.GetIdx()) for a in mol.GetAtoms() if a.GetSymbol() in CHAIN_PLACEHOLDERS]
+
+
 path_file_blocks = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'package.json')
 with open(path_file_blocks, 'r', encoding='utf-8') as f:
     IPL_PIECES: dict[str, str | list] = json.load(f)

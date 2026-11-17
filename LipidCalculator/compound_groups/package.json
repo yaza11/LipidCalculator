@@ -640,11 +640,15 @@
     },
     {
       "abbreviation": "GDGT5",
-      "SMILES": "[Fr]OCC1COCCC(C)CCCC2CCC(C2)C(C)CCCC(C)CCC(C)CCCC(C)C2CCC(CCCC(C)CCOC(CO[Fr])COCCC(C)CCCC3CCC(C3)C3CCCC(C)(CCC(C)CCCC(C)C4CCC(CCCC(C)CCO1)C4)C3)C2"
+      "name": "crenarchaeol",
+      "SMILES": "CC1CCCC2CCC(C2)C(C)CCCC(C)CCC2(C)CCCC(C2)C2CCC(CCCC(C)CCOCC(CO[Fr])OCCC(C)CCCC3CCC(C3)C(C)CCCC(C)CCC(C)CCCC(C)C3CCC(CCCC(C)CCOC(CO[Fr])COCC1)C3)C2",
+      "notes": "parallel glycerols, the tricyclic biphytanyl chain (with the cyclohexane) links the sn-3 positions, the bicyclic one the sn-2 positions (Holzheimer et al., Angew. Chem. Int. Ed. 2021, doi:10.1002/anie.202105384, Fig. 1; LIPID MAPS LMGL02050004), stereochemistry omitted"
     },
     {
       "abbreviation": "GDGT5'",
-      "SMILES": "[Fr]OCC1COCCC(C)CCCC2CCC(C2)C(C)CCCC(C)CCC(C)CCCC(C)C2CCC(CCCC(C)CCOCC(CO[Fr])OCCC(C)CCCC3CCC(C3)C3CCCC(C)(CCC(C)CCCC(C)C4CCC(CCCC(C)CCO1)C4)C3)C2"
+      "name": "crenarchaeol regioisomer (antiparallel)",
+      "SMILES": "[Fr]OCC1COCCC(C)CCCC2CCC(C2)C(C)CCCC(C)CCC(C)CCCC(C)C2CCC(CCCC(C)CCOC(CO[Fr])COCCC(C)CCCC3CCC(C3)C3CCCC(C)(CCC(C)CCCC(C)C4CCC(CCCC(C)CCO1)C4)C3)C2",
+      "notes": "antiparallel glycerols (like the other GDGTs of this file), the tricyclic biphytanyl chain links sn-3 at its cyclohexane end with sn-2; formerly GDGT5"
     },
     {
       "abbreviation": "BPD0",

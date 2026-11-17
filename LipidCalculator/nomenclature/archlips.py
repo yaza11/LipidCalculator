@@ -37,8 +37,8 @@ UNSATURATION_PREFIX: dict[int, str] = {v: k for k, v in UNSATURATION.items()}
 TETRAETHER: str = (r'(?:(?:' + '|'.join(UNSATURATION) + r')-uns-)?(?:Homo-\d?Me-)?(?:\d?OH-)?'
                                                         r'(?:' + '|'.join(TETRAETHER_FAMILIES) + r')(?:-|$)')
 TETRAETHER_NAME = re.compile(r'^(?P<head>.*?)-?(?P<core>' + TETRAETHER + r'.*)$')
-# tetraether pieces of package.json, e.g. GDGT0, GDD-Cren, GDGT5' (crenarchaeol with a parallel glycerol)
-TETRAETHER_PIECE = re.compile(r'(?P<family>' + '|'.join(TETRAETHER_FAMILIES) + r')-?(?P<rings>\d|Cren)\'?')
+# tetraether pieces of package.json, e.g. GDGT0, GDD-Cren, GDGT5' (antiparallel regioisomer of crenarchaeol)
+TETRAETHER_PIECE = re.compile(r'(?P<family>' + '|'.join(TETRAETHER_FAMILIES) + r')-?(?P<rings>\d|Cren)(?P<prime>\'?)')
 # isoprenoid chains of archaeol in ArchLips notation
 ARCHAEOL_CHAINS: str = '20:0_20:0'
 
@@ -79,7 +79,13 @@ def tetraether_core(name: str) -> dict:
     """Core piece and modifications (keyword arguments of Lipid) for a tetraether name: the ArchLips structure if the
     library has it (exact isomer), otherwise the unmodified core with double bonds, methyl and hydroxyl groups added
     by rules (see isoprenoid_chains.py), its isomer label is kept, e.g.
-    Di-uns-GDGT-2a --> dict(core='GDGT-2a', core_double_bonds=2), OH-GDGT-9 --> NotSupported"""
+    Di-uns-GDGT-2a --> dict(core='GDGT-2a', core_double_bonds=2), OH-GDGT-9 --> NotSupported,
+    GDGT-Cren' --> dict(core="GDGT5'") (antiparallel regioisomer of crenarchaeol, not in ArchLips)"""
+    if name.endswith("'"):
+        kwargs = tetraether_core(name[:-1])
+        if kwargs['core'] not in ('GDGT-Cren', 'GDGT5') or kwargs.get('isomer'):
+            raise NotSupported(f"{name}: only crenarchaeol has a parallel isomer (GDGT-Cren')")
+        return kwargs | dict(core="GDGT5'")
     if is_archlips_core(name):
         return dict(core=name)
     m = CORE_NAME.fullmatch(name)
@@ -166,6 +172,8 @@ def _species_tetraether_name(lipid: Lipid) -> str | None:
         family, rings = m['family'], m['rings']
         if (family, rings) == ('GDGT', '5'):
             rings = 'Cren'  # the GDGT5 piece is crenarchaeol
+        # GDGT5' (antiparallel regioisomer of crenarchaeol) is not in ArchLips, the prime keeps it apart from GDGT5
+        rings += m['prime']
     else:
         return None
     if n_double_bonds and n_double_bonds not in UNSATURATION_PREFIX:
@@ -235,6 +243,8 @@ def name(lipid: Lipid) -> str | None:
     if (chains := _archaeol_chains(lipid)) is not None:
         return f'{heads}Archaeol({chains})'
     if lipid.core in DIMERS:
+        if lipid.core_double_bonds or lipid.core_hydroxy or lipid.core_methyls:
+            return None  # the modifications would be lost in the name
         return f'{heads}{lipid.core}({lipid.core_chains or "20:0_20:0_20:0_20:0"})'
     quinone = {v: k for k, v in QUINONE_MAP.items()}.get(lipid.core, lipid.core)
     if quinone in QUINONES:

@@ -45,6 +45,10 @@ class Lipid:
     - core_double_bonds: double bonds in the biphytanyl chains of tetraethers
     - core_hydroxy: hydroxyl groups at C3 of the isoprenoid chains (OH-GDGTs, hydroxyarchaeols)
     - core_methyls: additional methyl groups at C13 of the biphytanyl chains (Homo-Me-GDGTs)
+
+    Equivalent building blocks are replaced on creation, so that equal lipids compare equal (see canonical.py):
+    head group aliases (MMPE -> PME), cores that are a head group on another core (DGTS C34:1 -> TMHS DAG C34:1).
+    Head groups with chains (Acyl, AHex, ...) without a chain raise NotSupported.
     """
     heads: tuple[str, ...] = ()
     core: str = ''
@@ -61,10 +65,16 @@ class Lipid:
 
     def __post_init__(self):
         # accept a single head group as str, lists and chains without C
+        from LipidCalculator.nomenclature.canonical import canonical
         heads = (self.heads,) if isinstance(self.heads, str) else tuple(self.heads)
         chains = (self.chains,) if isinstance(self.chains, str) else tuple(self.chains)
+        chains = tuple(c if c.startswith('C') else 'C' + c for c in chains)
+        # equivalent pieces (head group aliases, cores that are a head group on another core) are mapped to one of
+        # them, head groups with chains need a chain (see canonical.py)
+        heads, core, chains = canonical(heads, self.core, chains)
         object.__setattr__(self, 'heads', heads)
-        object.__setattr__(self, 'chains', tuple(c if c.startswith('C') else 'C' + c for c in chains))
+        object.__setattr__(self, 'core', core)
+        object.__setattr__(self, 'chains', chains)
 
     @classmethod
     def parse(cls, name: str | Iterable[str], convention: str | None = None) -> 'Lipid':

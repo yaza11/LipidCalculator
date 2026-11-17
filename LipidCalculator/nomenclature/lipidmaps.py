@@ -179,9 +179,13 @@ def parse(name: str) -> Lipid:
         return Lipid(core=MSDIAL_ACYL[cls], chains=tuple('C' + c for c in rest.split('/')), family=family)
     if cls in ('SE', 'ST'):
         # sterol (ester) skeletons are cores named like the database without the acyl chain
-        if s := re.fullmatch(r'(?P<key>.+?)(?:/|;FA )(?P<chain>' + CHAIN + r')', name):
+        if (s := re.fullmatch(r'(?P<key>.+?)(?:/|;FA )(?P<chain>' + CHAIN + r')', name)) \
+                and ABBREVIATION_TO_GROUP.get(s['key']) in CORE_GROUPS:
             return Lipid(core=s['key'], chains=('C' + s['chain'],), family=family)
-        return Lipid(core=name, family=family)
+        if ABBREVIATION_TO_GROUP.get(name) in CORE_GROUPS:
+            return Lipid(core=name, family=family)
+        # e.g. names of other conventions with a chain after a space (SE 28:1 18:1)
+        raise NotSupported(f'unknown sterol {name}')
     raise NotSupported(f'MS-DIAL class {cls}')
 
 

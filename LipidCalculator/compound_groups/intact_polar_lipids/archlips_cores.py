@@ -17,7 +17,10 @@ from functools import lru_cache
 
 PATH_TABLE: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'archlips_cores.json')
 UNSATURATION: dict[str, int] = {'Mono': 1, 'Di': 2, 'Tri': 3, 'Tetra': 4, 'Penta': 5, 'Hexa': 6, 'Hepta': 7, 'Octa': 8}
-TETRAETHER_FAMILIES: list[str] = ['GDGT', 'BDGT', 'PDGT', 'GDD', 'BDD', 'PDD', 'GTGT', 'GMGT']
+# ArchLips cores with a structure that is not used: GDGT-Cren is antiparallel, crenarchaeol has parallel glycerols
+# (Holzheimer et al. 2021), ArchLips names map to the package.json piece GDGT5 instead
+EXCLUDED: set[str] = {'GDGT-Cren'}
+TETRAETHER_FAMILIES: list[str] =['GDGT', 'BDGT', 'PDGT', 'GDD', 'BDD', 'PDD', 'GTGT', 'GMGT']
 # e.g. Di-uns-Homo-Me-OH-GDGT-2a: unsaturation, methylation, hydroxylation, family, number of rings and isomer
 CORE_NAME = re.compile(
     r'(?:(?P<uns>' + '|'.join(UNSATURATION) + r')-uns-)?(?P<homo>Homo-\d?Me-)?(?P<oh>\d?OH-)?'
@@ -80,7 +83,8 @@ def build_table(path_msp: str, path_out: str = PATH_TABLE) -> dict[str, str]:
             key = key.strip().lower()
             if key == 'name':
                 name = value.strip()
-            elif key == 'smiles' and name and name not in table and CORE_NAME.fullmatch(name):
+            elif key == 'smiles' and name and name not in table and CORE_NAME.fullmatch(name) \
+                    and name not in EXCLUDED:
                 mol = Chem.MolFromSmiles(value.strip())
                 Chem.RemoveStereochemistry(mol)
                 table[name] = Chem.MolToSmiles(mol)
