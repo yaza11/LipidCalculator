@@ -1,46 +1,34 @@
 """
+Build intact polar lipids (and other lipids) from pieces: head groups, a core and chains.
+
 CONVENTIONS for IPL naming
 ==========================
-- IPLs are build of a head, core/ backbone, and tails
-- an IPL does not have to have all of those parts
-- an IPL can have at most
-    - one head
-    - one core
-    - two tails
-- tails are carbon chains
-    - they may have double bonds, hydrogen groups, branches, rings
-    - right now we only support double bonds
-    - if only one tail is specified, the chain is split into equal parts
-- as of right now, heads can be
-    - OH
-    - 1G
-    - 2G
-    - 3G
-    - PC
-    - PE
-    - PDME
-    - PME
-    - PG
-    - PS
-    - PE
-    - PI
-    - DPG
-    - MMPE
-    - SQ
-- bonds with the core are formed at Fr atoms
-- cores can be
-    - DGTS / BL
-    - OL
-    - DAG
-    - DEG
-    - AEG
-    - CER
-    - GDGTs/ OH-GDGTs (0-5)
-    - AR, OH-AR, 2OH-AR
-- AR and GDGTs can not be connected to chains
-- chains are connected to the core at Rb and Cs atoms
-- C atoms in the core contribute to the chain lengths and double bonds
-
+- IPLs are built from head groups, a core/ backbone and chains, given by name (e.g. 'PE DAG C16:0 C18:1')
+- an IPL does not have to have all of those parts, but it needs exactly one core
+- the pieces (except chains) are defined in compound_groups/package.json (see pieces_from_json.py), its groups are
+    - head groups and functional groups (e.g. 1G, 2G, PC, PE, PG, PI, SQ, P), at most two per molecule
+    - cores: core lipids (e.g. DAG, DEG, AEG, CER, DGTS, AR, GDGT0, ...), quinones and carotenoids (see CORE_GROUPS)
+- cores can also be
+    - isoprenoid cores built from isoprene units, e.g. GDGT(40:0_40:0(2cp)) or AR(20:0_25:0)
+      (see isoprenoid_blocks.py)
+    - tetraether cores of the ArchLips library, e.g. GDGT-2a (see archlips_cores.py)
+- placeholder atoms mark where pieces are bonded
+    - Fr: head groups, the core provides the O at its attachment points, head groups bond to it with their own atom
+      (e.g. P of phospholipids or the anomeric C of sugars). Cores with two attachment points (e.g. GDGTs) can take
+      two head groups, atom map numbers on the Fr atoms set their order
+    - Cs, Rb: chains, at the core first, then at the head groups (e.g. acylated sugars)
+- chains are acyclic carbon chains given as C<carbon atoms>:<double bonds>, optionally followed by hydroxyl groups
+    - C18:1;(2OH): hydroxyl group at C2
+    - C24:0;O or C24:0;2O: hydroxyl group(s) without position, placed at the first free carbons from C2
+    - double bonds are spread evenly along the chain
+    - C0:0 is an empty chain (e.g. lyso lipids), the chain carbons contained in the piece are removed as well
+    - if only one chain is given for a piece with several chain attachment points, the chain is treated as a sum
+      composition and split over all of them (remainders on the last chains)
+- C atoms (and C=C double bonds) of a chain that are contained in the piece (e.g. the carbonyl carbon of acyl chains,
+  C1-C5 of sphingosine) count to the chain length (lipid shorthand notation)
+- cores without Cs/ Rb placeholders (e.g. AR, GDGTs) can not be connected to chains, their isoprenoid chains are
+  modified by core_chains, core_double_bonds, core_hydroxy and core_methyls of ipl_automatic_bonds instead
+  (see isoprenoid_chains.py)
 """
 import re
 import warnings
@@ -321,7 +309,9 @@ def connect_ipl_pieces(
         bond_positions: Iterable[tuple[str | int, str | int]] = None,
         plts: bool = False
 ):
-    """Piece together an intact polar lipid from the provided head, core chains and bond positions. Not intended to be called directly."""
+    """Piece together an intact polar lipid from the provided head and core (SMILES), chains and bond positions
+    (asked for interactively if not provided). Modifications of chains given as strings are ignored, the chain lengths
+    are not corrected for carbons in the pieces. Not intended to be called directly, use ipl_automatic_bonds."""
     if isinstance(chain1, str):
         chain1 = _parse_chain_str(chain1)
     if isinstance(chain2, str):
@@ -435,7 +425,9 @@ def _parse_chain_str(chain: str | tuple[int, int]) -> tuple[int, int]:
 
 
 def get_struct(inpt: str | tuple[int, int]) -> str | None:
-    """Input is either chain (str or tuple) or name of an IPL piece"""
+    """SMILES (with placeholders) of a chain (str, e.g. 'C18:1;(2OH)', or tuple (length, double bonds)), an
+    isoprenoid core built from isoprene units (e.g. GDGT(40:0_40:0(2cp))), an ArchLips core (e.g. GDGT-2a) or the
+    name of an IPL piece. None (with a warning) if the name is unknown."""
     if not isinstance(inpt, str):
         assert len(inpt) == 2
         return _get_chain_smiles(*inpt)
@@ -489,7 +481,8 @@ def correct_chain_length_for_core(
         core_placeholder: str
 ) -> tuple[int, int]:
     """the chain length includes C atoms in the backbone, so AEG + C10 results
-    in different chain length than BL + C10"""
+    in different chain length than BL + C10. Returns the (length, double bonds) of the chain without those, or (0, 0)
+    (with a warning) if there is no rule for the core and placeholder (see CORE_IMPLICIT_CHAIN)"""
     key = (core, core_placeholder)
     if key not in CORE_IMPLICIT_CHAIN:
         warnings.warn(f'found no rule for {core=} and {core_placeholder} for chain correction')
@@ -524,18 +517,33 @@ def ipl_automatic_bonds(
         core_methyls: int | None = None
 ) -> Mol:
     """
-    Attempt to form bonds between pieces automatically by idenitfying piece types and placeholders.
+    Attempt to form bonds between pieces automatically by identifying piece types and placeholders (see the module
+    docstring for the conventions).
 
-    the core provides the O at its attachment points (Fr), head groups bond to it with their own atom (e.g. P of
-    phospholipids or the anomeric C of sugars). Chains are attached to the chain placeholders (Cs, Rb) of the core,
-    then of the head groups, the carbons of a chain that are contained in a piece (connected to its placeholder
-    through C-C bonds, e.g. the carbonyl carbon of acyl chains) count to the chain length.
+    names: exactly one core, at most two head/ functional groups and chains (e.g. ['PE', 'DAG', 'C16:0', 'C18:1']).
+    The core provides the O at its attachment points (Fr), head groups bond to it with their own atom (e.g. P of
+    phospholipids or the anomeric C of sugars). Cores with two attachment points (e.g. GDGTs) can take two head groups,
+    the first one is bonded to the first attachment point.
 
-    cores with two attachment points (e.g. GDGTs) can take two head groups, the first one is bonded to the
-    first attachment point. core_chains sets the isoprenoid chains of the core, e.g. '20:1_25:0' for archaeols,
-    core_double_bonds the number of double bonds in the biphytanyl chains of tetraethers, core_hydroxy the number of
-    hydroxyl groups at C3 and core_methyls the number of additional methyl groups at C13 of the isoprenoid chains
-    (see isoprenoid_chains.py).
+    Chains are attached to the chain placeholders (Cs, Rb) of the core, then of the head groups, in the order in which
+    they are given. Attachment points without chain stay empty (like C0:0), the carbons of a chain that are contained
+    in a piece (connected to its placeholder through C-C bonds, e.g. the carbonyl carbon of acyl chains) count to the
+    chain length.
+
+    split_chain: if a single chain is given for several attachment points, treat it as a sum composition and split it
+        over all of them (e.g. PE DAG C34:2 --> C17:1, C17:1)
+    sort_chains: for two chains at the core without modifications, put the longer chain at the attachment point that
+        contains more of its carbons
+    plts: plot the final molecule
+    idx_plt: plot the pieces with atom indices before bonding them
+    core_chains: isoprenoid chains of the core, e.g. '20:1_25:0' for archaeols (in isoprene units for quinones)
+    core_double_bonds: number of double bonds in the biphytanyl chains of tetraethers
+    core_hydroxy: number of hydroxyl groups at C3 of the ether-bound isoprenoid chains
+    core_methyls: number of additional methyl groups at C13 of the biphytanyl chains
+    (see isoprenoid_chains.py for the core_* options)
+
+    Atoms of the returned molecule carry the role (PIECE_ROLE_PROP: head1, head2, core, chain) and name
+    (PIECE_NAME_PROP) of the piece they come from.
     """
 
     def _check_piece_types(names_) -> tuple[list[str], list[bool], list[bool], int, str]:
@@ -558,19 +566,25 @@ def ipl_automatic_bonds(
 
         return grps_, is_chain_, is_core_, sum(is_chain_), core_
 
-    def _split_chains(chain_: str) -> tuple[str, str]:
+    def _split_chains(chain_: str, n_parts: int) -> list[str]:
+        """Split a sum composition into n_parts chains, the remainders go to the last chains, hydroxyl groups without
+        position (e.g. C54:3;O2, positions are not defined for sum compositions) are spread over the chains"""
         logging.info(f'splitting chain: {chain_}')
         l, db, modifications = _parse_chain(chain_)
-        assert not modifications, f'cannot split chain with modifications {chain_}'
-        l1, l2 = l // 2, ceil(l, 2)
-        db1, db2 = db // 2, ceil(db, 2)
+        assert not re.search(r'\(\d+OH\)', modifications), \
+            f'cannot split chain with positioned modifications {chain_}'
+        lengths = [l // n_parts + (i >= n_parts - l % n_parts) for i in range(n_parts)]
+        double_bonds = [db // n_parts + (i >= n_parts - db % n_parts) for i in range(n_parts)]
 
-        assert l1 + l2 == l
-        assert db1 + db2 == db
-        chain1_ = f'C{l1}:{db1}'
-        chain2_ = f'C{l2}:{db2}'
-        logging.info(f'new chains: {chain1_}, {chain2_}')
-        return chain1_, chain2_
+        assert sum(lengths) == l
+        assert sum(double_bonds) == db
+        # hydroxyl groups without position are spread over the chains (remainder on the last chains)
+        n_oh = sum(int(m.group(1) or 1) for m in re.finditer(r';(\d*)O(?=;|$)', modifications))
+        hydroxy = [n_oh // n_parts + (i >= n_parts - n_oh % n_parts) for i in range(n_parts)]
+        chains_ = [f'C{l_}:{db_}' + {0: '', 1: ';O'}.get(oh, f';{oh}O')
+                   for l_, db_, oh in zip(lengths, double_bonds, hydroxy)]
+        logging.info(f'new chains: {chains_}')
+        return chains_
 
     # ensure list and make copy
     names: list[str] = list(names)
@@ -591,12 +605,11 @@ def ipl_automatic_bonds(
         for atom in mols[i].GetAtoms() if atom.GetSymbol() in CHAIN_PLACEHOLDERS
     ]
 
-    if split_chain and (n_chains == 1) and (len(targets) >= 2):  # splitting chain
+    if split_chain and (n_chains == 1) and (len(targets) >= 2):  # splitting chain over all attachment points
         idx_chain = grps.index('chain')
         chain: str = names[idx_chain]
-        chain1, chain2 = _split_chains(chain)
         names.remove(chain)
-        names.extend([chain1, chain2])
+        names.extend(_split_chains(chain, len(targets)))
         # call again with split chains
         return ipl_automatic_bonds(names, split_chain=False, sort_chains=sort_chains, plts=plts,
                                    core_chains=core_chains, core_double_bonds=core_double_bonds,

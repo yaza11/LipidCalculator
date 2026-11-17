@@ -31,12 +31,17 @@ MSDIAL_SPHINGO: dict[str, list[str]] = {
 MSDIAL_ACYL: dict[str, str] = {'CE': 'CE', 'CAR': 'CAR', 'VAE': 'VAE', 'NAE': 'NAE', 'NAGly': 'NAGly',
                                'NAGlySer': 'NAGlySer', 'NAOrn': 'OL'}
 CHAIN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O))*'
+# chains of glycerolipids, oxidized chains (hydroxyl groups) in LIPID MAPS (;O, ;O2) or MS-DIAL notation (;2O)
+GLYCERO_CHAIN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O\d*))*'
 
 # head groups (single) -> class of glycero(phospho)lipids and sphingolipids
 GLYCERO_CLASS: dict[str | None, str] = {
     None: 'DG', 'PC': 'PC', 'PE': 'PE', 'PS': 'PS', 'PG': 'PG', 'PI': 'PI', 'P': 'PA', 'PMeOH': 'PMeOH',
     'PEth': 'PEtOH', '1G': 'MGDG', '2G': 'DGDG', 'SQ': 'SQDG', 'TMHS': 'DGTS', 'GluA': 'DGGA', 'DGCC': 'DGCC',
+    'Acyl': 'TG',
 }
+# number of chains of the molecular species (if not two)
+GLYCERO_N_CHAINS: dict[str, int] = {'TG': 3}
 LYSO_CLASS: dict[str, str] = {'DG': 'MG', 'PC': 'LPC', 'PE': 'LPE', 'PS': 'LPS', 'PG': 'LPG', 'PI': 'LPI',
                               'PA': 'LPA', 'DGTS': 'LDGTS', 'DGCC': 'LDGCC'}
 SPHINGO_CLASS: dict[str | None, str] = {None: 'Cer', 'PC': 'SM', '1G': 'HexCer', '2G': 'Hex2Cer', '3G': 'Hex3Cer',
@@ -70,17 +75,39 @@ def split_sphingoid_sum(n: int, double_bonds: int) -> tuple[tuple[int, int], tup
 def lipid_from_pieces(names: list[str], kwargs: dict, family: str) -> Lipid:
     """Heads before the core, chains after it"""
     groups = [ABBREVIATION_TO_GROUP.get(n) for n in names]
+    # index of the core
     i_core = next(i for i, g in enumerate(groups) if g in CORE_GROUPS)
-    return Lipid(tuple(names[:i_core]), names[i_core], tuple(names[i_core + 1:]),
+    return Lipid(heads=tuple(names[:i_core]), core=names[i_core], chains=tuple(names[i_core + 1:]),
                  core_chains=kwargs.get('core_chains'), core_double_bonds=kwargs.get('core_double_bonds', 0),
                  family=family)
 
 
+def _glycero_chain(chain: str) -> list:
+    """'18:1;O2' --> [18, 1, ';2O'] (modifications in the notation of the building blocks)"""
+    m = re.fullmatch(r'(\d+):(\d+)(.*)', chain)
+    mods = ''
+    for mod in m[3].split(';')[1:]:
+        if o := re.fullmatch(r'(\d*)O(\d*)', mod):
+            if o[1] and o[2]:
+                raise NotSupported(f'unknown chain modification {mod}')
+            n_o = int(o[1] or o[2] or 1)
+            mods += ';O' if n_o == 1 else f';{n_o}O'
+        else:
+            mods += ';' + mod
+    return [int(m[1]), int(m[2]), mods]
+
+
 def parse(name: str) -> Lipid:
-    """Building blocks for names in LIPID MAPS/MS-DIAL notation, e.g. PC 16:0_18:1, Cer 18:1;2O/16:0;(2OH),
-    TG 16:0_18:1_18:2"""
+    """
+    parse a name into building blocks a and return a Lipid instance
+
+    Building blocks for names in LIPID MAPS/MS-DIAL notation, e.g. PC 16:0_18:1, Cer 18:1;2O/16:0;(2OH),
+    TG 16:0_18:1_18:2, TG 54:3, TG 18:1;O_16:0_18:0, TG 52:3;O2
+
+    """
     if m := re.fullmatch(r'CoQ(\d+)', name):
         return Lipid(core='UQ', core_chains=f'{m[1]}:{m[1]}', family='MS-DIAL CoQ')
+    # capture groups cls and rest (separated by space)
     m = re.fullmatch(r'(?P<cls>[A-Za-z0-9-]+) (?P<rest>.+)', name.strip())
     if m is None:
         raise NotSupported('unknown lipid type')
@@ -95,25 +122,34 @@ def parse(name: str) -> Lipid:
             if (int(m[1]), int(m[2])) != (40, 0):
                 return Lipid(tuple(MSDIAL_GLYCERO[cls]), 'DEG', (f'C{m[1]}:{m[2]}',), family=family)
             n_oh = int(m[3] or 1) if m.group(0).count(';O') else 0
-            return Lipid(tuple(MSDIAL_GLYCERO[cls]), 'AR',
+            return Lipid(heads=tuple(MSDIAL_GLYCERO[cls]), core='AR',
                          core_chains=['20:0_20:0', '20:0(OH)_20:0', '20:0(OH)_20:0(OH)'][n_oh], family='archaeol')
-        if not re.fullmatch(r'(?:[OP]-)?\d+:\d+(?:_\d+:\d+)*', rest):
+        # molecular species with _ (positions unknown) or / (sn-positions known, e.g. TG 16:0/18:1/18:2)
+        c = GLYCERO_CHAIN
+        if not re.fullmatch(rf'(?:[OP]-)?{c}(?:([_/]){c}(?:\1{c})*)?', rest):
             raise NotSupported(f'unknown {cls} notation')
-        ether = rest.startswith(('O-', 'P-'))
-        chains = [list(map(int, c.split(':'))) for c in (rest[2:] if ether else rest).split('_')]
+        ether: bool = rest.startswith(('O-', 'P-'))
+        chains = [_glycero_chain(c) for c in re.split('[_/]', rest[2:] if ether else rest)]
         if rest.startswith('P-'):
             # plasmalogen: vinyl ether, so one more double bond in the ether chain
             chains[0][1] += 1
-        if cls == 'CL':
+        if cls in ('CL', 'BMP') and any(mods for *_, mods in chains):
+            raise NotSupported(f'oxidized chains of {cls}')
+        # a sum composition (single chain) is split over all chain positions when building
+        if cls == 'CL' and len(chains) == 2:
             # CL 34:1_36:2: compositions of the two phosphatidyl units, each split into two chains
-            chains = [c for n, db in chains for c in ([n // 2, db // 2], [n - n // 2, db - db // 2])]
-        names = [f'C{n}:{db}' for n, db in chains]
+            chains = [c for n, db, _ in chains for c in ([n // 2, db // 2, ''], [n - n // 2, db - db // 2, ''])]
+        names = [f'C{n}:{db}{mods}' for n, db, mods in chains]
         if cls in MSDIAL_LYSO:
             names += ['C0:0']
         elif cls == 'BMP':
-            # one acyl chain on each glycerol, sn-1 of the core glycerol is free
+            # one acyl chain on each glycerol, sn-1 of the core glycerol is free (so a sum composition is split here)
+            if len(chains) == 1:
+                (n, db, _), = chains
+                names = [f'C{n // 2}:{db // 2}', f'C{n - n // 2}:{db - db // 2}']
             names = ['C0:0'] + names
-        return Lipid(tuple(MSDIAL_GLYCERO[cls]), 'AEG' if ether else 'DAG', tuple(names), family=family)
+        return Lipid(heads=tuple(MSDIAL_GLYCERO[cls]), core='AEG' if ether else 'DAG', chains=tuple(names),
+                     family=family)
     if cls in MSDIAL_SPHINGO:
         heads = list(MSDIAL_SPHINGO[cls])
         extra = []
@@ -151,11 +187,21 @@ def parse(name: str) -> Lipid:
 
 # ---------- formatting ----------
 def _chain(chain: str) -> str:
-    """'C16:0;(2OH)' --> '16:0;(2OH)'"""
-    return chain[1:]
+    """'C16:0;(2OH)' --> '16:0;(2OH)', 'C18:1;2O' --> '18:1;O2'"""
+    return re.sub(r';(\d+)O(?=;|$)', r';O\1', chain[1:])
+
+
+def _n_hydroxy(chains: tuple[str, ...]) -> int:
+    """number of hydroxyl groups of the chains (sum composition)"""
+    n = 0
+    for chain in chains:
+        for mod in chain.split(';')[1:]:
+            n += int(m[1] or 1) if (m := re.fullmatch(r'(\d*)O', mod)) else 1
+    return n
 
 
 def _sum(chains: tuple[str, ...]) -> tuple[int, int]:
+    """Number of carbon atoms and double bonds in chains"""
     n = db = 0
     for chain in chains:
         m = re.match(r'C(\d+):(\d+)', chain)
@@ -200,11 +246,15 @@ def name(lipid: Lipid) -> str | None:
                 core = 'DAG'  # the ether chain is empty
         if not chains:
             return None
+        if len(chains) not in (1, GLYCERO_N_CHAINS.get(cls, 2)):
+            return None
         if len(chains) == 1:
             n, db = _sum(chains)
             prefix = {'DAG': '', 'AEG': 'O-', 'DEG': 'dO-' if len(lipid.chains) == 1 else 'O-'}[core]
-            return f'{cls} {prefix}{n}:{db}'
+            n_oh = _n_hydroxy(chains)
+            return f'{cls} {prefix}{n}:{db}' + {0: '', 1: ';O'}.get(n_oh, f';O{n_oh}')
         prefixes = {'DAG': ('', ''), 'AEG': ('O-', ''), 'DEG': ('O-', 'O-')}[core]
+        prefixes += ('',) * (len(chains) - len(prefixes))
         return f'{cls} ' + '_'.join(p + _chain(c) for p, c in zip(prefixes, chains))
     if core in SPHINGO_CORES:
         if head not in SPHINGO_CLASS or len(chains) != 2:

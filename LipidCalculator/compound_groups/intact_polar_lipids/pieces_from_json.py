@@ -1,3 +1,8 @@
+"""
+Pieces of intact polar lipids (head groups, functional groups, cores, quinones, carotenoids) loaded from
+compound_groups/package.json, with their abbreviations, groups and SMILES (with placeholder atoms, see
+PLACEHOLDER_ELEMENTS).
+"""
 import os
 import json
 
@@ -5,6 +10,7 @@ import pandas as pd
 
 
 def smiles_to_formula(smiles):
+    """Molecular formula of a SMILES, None if it cannot be parsed"""
     from rdkit import Chem
     from rdkit.Chem import rdMolDescriptors
 
@@ -67,6 +73,7 @@ ABBREVIATION_TO_GROUP: dict[str, str] = dict(zip(ABBREVIATIONS, GROUPS))
 
 
 def _implicit_chains() -> dict[tuple[str, str], tuple[int, int]]:
+    """implicit_chain for every chain placeholder of every piece, keyed by (abbreviation, placeholder symbol)"""
     from rdkit import Chem, RDLogger
     RDLogger.DisableLog('rdApp.*')
 
@@ -92,13 +99,16 @@ CHAINS_IN_ISOPRENE_UNITS: set[str] = {
 }
 
 
-def get_entry_by_abbreviation(name: str) -> pd.Series:
+def get_entry_by_abbreviation(name: str) -> pd.DataFrame:
+    """Row of DATA_FRAME_IPL_PIECES (as a one-row DataFrame) of the piece with the abbreviation, the abbreviation
+    must be unique"""
     match = DATA_FRAME_IPL_PIECES.abbreviation == name
     assert match.sum() == 1, f'got {match.sum()} matches for {name}'
     return DATA_FRAME_IPL_PIECES.loc[match, :]
 
 
 def get_smiles(name: str) -> str:
+    """SMILES (with placeholders) of the piece with the abbreviation"""
     e = get_entry_by_abbreviation(name)
     return e.SMILES.values[0]
 
