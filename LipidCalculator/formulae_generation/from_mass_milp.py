@@ -7,19 +7,12 @@ from scipy.sparse import csc_matrix
 
 from LipidCalculator import Adduct, CompoundDict
 from LipidCalculator.formulae_generation.constants_for_checks import EL_TO_DBE, VALENCE_ELECTRONS, SENIOR_VALENCES
+from LipidCalculator.formulae_generation.element_ranges import ELEMENTS, get_common_element_bounds, \
+    get_min_max_ratios_extended, encode_ratio_constraints
 
-# TODO: encode DB, LEWIS and SENIOR check
-ELEMENTS: list[str] = ["C", "H", "N", "O", "P", "S"]
 ATOMIC_MASSES: list[float] = [CompoundDict(el).mass for el in ELEMENTS]
 
 logger = logging.getLogger(__name__)
-
-
-def get_biggest_possible_bounds(
-        M_obs: float,
-        element_masses: list[float]
-) -> tuple[list[int], list[int]]:
-    return [0] * len(element_masses), [int(np.ceil(M_obs / el_m)) for el_m in element_masses]
 
 
 def get_ks_solution(
@@ -229,11 +222,14 @@ def get_ks_solution(
     integrality = [1] * n_variables
     integrality[0] = 0  # t is continuous
 
+    # auxiliary variables of the mod 2 calculations are half the sum of valences, so a lower bound from the element
+    # lower bounds would have to be halved, 0 is always valid (the old lower bound made problems with element lower
+    # bounds > 0 infeasible)
     if check_lewis:  # auxillary variable added for mod calculation
-        lb.append(sum([VALENCE_ELECTRONS[el] * element_bounds_lower[idx] for idx, el in enumerate(elements)]))
+        lb.append(0)
         ub.append(sum([VALENCE_ELECTRONS[el] * element_bounds_upper[idx] for idx, el in enumerate(elements)]))
     if check_senior:
-        lb.append(sum([SENIOR_VALENCES[el] * element_bounds_lower[idx] for idx, el in enumerate(elements)]))
+        lb.append(0)
         ub.append(sum([SENIOR_VALENCES[el] * element_bounds_upper[idx] for idx, el in enumerate(elements)]))
     if add_multi_el_constraint_for is not None:
         lb.extend([0] * n_multi_el)
@@ -275,59 +271,6 @@ def get_ks_solution(
 
 def milp_result_to_cd(coeffs: np.ndarray[float], element_names: list[str]):
     return CompoundDict({el: round(coeff) for el, coeff in zip(element_names, coeffs)})
-
-
-def encode_ratio_constraints(
-        min_ratios: dict[tuple[str, str], float],
-        max_ratios: dict[tuple[str, str], float],
-        elements: list[str]
-) -> tuple[dict[tuple[int, int], float], dict[tuple[int, int], float]]:
-    min_ratios_encode = {}
-    for (el_nom, el_denom), min_ratio in min_ratios.items():
-        idx_el_nom = elements.index(el_nom)
-        idx_el_denom = elements.index(el_denom)
-        min_ratios_encode[(idx_el_nom, idx_el_denom)] = min_ratio
-
-    max_ratios_encoded = {}
-    for (el_nom, el_denom), max_ratio in max_ratios.items():
-        idx_el_nom = elements.index(el_nom)
-        idx_el_denom = elements.index(el_denom)
-        max_ratios_encoded[(idx_el_nom, idx_el_denom)] = max_ratio
-    return min_ratios_encode, max_ratios_encoded
-
-
-def get_min_max_ratios_extended() -> tuple[dict[tuple[str, str], float], dict[tuple[str, str], float]]:
-    # lower limits of 0 do not restrict the solution at all since this is the same as 0 <= num_el_nom
-    min_ratios = {
-        ('H', 'C'): .429
-    }
-    max_ratios = {
-        ('H', 'C'): 3.5,
-        ('O', 'C'): 4.0,
-    }
-    return min_ratios, max_ratios
-
-
-def get_common_element_bounds(
-        M_obs: float,
-        elements: list[str]
-) -> tuple[list[int], list[int]]:
-    lower, upper = get_biggest_possible_bounds(M_obs, [CompoundDict(el).mass for el in elements])
-    ranges = {
-        'N': (0, 7),
-        'P': (0, 4),
-        'S': (0, 2),
-    }
-    for el, (l, u) in ranges.items():
-        if el not in elements:
-            continue
-        # attempt to restrict the ranges
-        el_idx = elements.index(el)
-        if lower[el_idx] < l:
-            lower[el_idx] = l
-        if upper[el_idx] > u:
-            upper[el_idx] = u
-    return lower, upper
 
 
 def find_k_top_solutions(
