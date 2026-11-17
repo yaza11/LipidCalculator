@@ -40,11 +40,10 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 from rdkit.Chem.Descriptors import ExactMolWt
-from rdkit.Chem.Draw import IPythonConsole
 from rdkit.Chem.rdchem import Mol, Atom, EditableMol
 
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import PLACEHOLDER_ELEMENTS, \
-    get_smiles, CORE_IMPLICIT_CHAIN, ABBREVIATION_TO_GROUP, ABBREVIATIONS, IPL_PIECES, CORE_GROUPS, \
+    get_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, IPL_PIECES, CORE_GROUPS, \
     CHAINS_IN_ISOPRENE_UNITS, CHAIN_PLACEHOLDERS, implicit_chain
 from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_chains import modify_isoprenoid_chains, \
     clear_chain_marks, add_tetraether_double_bonds, add_isoprenoid_hydroxy, add_isoprenoid_methyls
@@ -55,10 +54,6 @@ from LipidCalculator.rdkit.plotting import mplt_mol, plt_indices_bond
 from LipidCalculator.rdkit.util import add_indices, mol_from_str, get_combined
 
 logger = logging.getLogger(__name__)
-
-IPythonConsole.drawOptions.addAtomIndices = True
-IPythonConsole.molSize = 500, 500
-IPythonConsole.ipython_useSVG = True
 
 # chains are given as e.g. C16:0, C18:1;(2OH) (hydroxyl group at C2), C24:0;O (one OH, first free position from C2)
 CHAIN_RE = re.compile(r'C(\d+):(\d+)((?:;[^;]+)*)')
@@ -418,15 +413,6 @@ def get_struct(inpt: str | tuple[int, int]) -> str | None:
     return get_smiles(inpt)
 
 
-def get_mol_from_abbr(inpt: str, keep_placeholders: bool = False) -> Mol:
-    """Get a piece by abbreviation (removes placeholders if placeholders is
-    set to False, which is the default)"""
-    mol = mol_from_str(get_struct(inpt))
-    if not keep_placeholders:
-        mol = remove_placeholder_atoms(mol)
-    return mol
-
-
 def get_bonds_interactively(mols: Iterable[Mol]) -> list[tuple[int, int]]:
     """Draw a molecule with atom indices and ask for bonds between indices"""
     plt_indices_bond(mols)
@@ -445,28 +431,6 @@ def get_bonds_interactively(mols: Iterable[Mol]) -> list[tuple[int, int]]:
         bond_positions.append((int(p1), int(p2)))
         print('current bonds:', bond_positions)
     return bond_positions
-
-
-def correct_chain_length_for_core(
-        core: str,
-        chain: tuple[int, int],
-        core_placeholder: str
-) -> tuple[int, int]:
-    """the chain length includes C atoms in the backbone, so AEG + C10 results
-    in different chain length than BL + C10. Returns the (length, double bonds) of the chain without those, or (0, 0)
-    (with a warning) if there is no rule for the core and placeholder (see CORE_IMPLICIT_CHAIN)"""
-    key = (core, core_placeholder)
-    if key not in CORE_IMPLICIT_CHAIN:
-        warnings.warn(f'found no rule for {core=} and {core_placeholder} for chain correction')
-        return 0, 0
-
-    correction: tuple[int, int] = CORE_IMPLICIT_CHAIN[key]
-
-    lc: int = chain[0] - correction[0]
-    dbc: int = chain[1] - correction[1]
-    assert lc >= 0, f'chain has length smaller than 0 after accounting for C atoms in core!'
-    assert dbc >= 0, f'chain has less than 0 double bonds after accounting for C atoms in core!'
-    return lc, dbc
 
 
 def _assert_no_peroxide(mol: Mol, names: list[str]) -> None:
