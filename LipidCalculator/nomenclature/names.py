@@ -4,10 +4,17 @@ communication are standardized (standard_name):
 - archaeal lipids: ArchLips (Zheng et al., Nat. Commun. 2025), e.g. 2Gly-GDGT-0, PG-Archaeol(20:0_20:0)
 - bacterial and eukaryotic lipids: LIPID MAPS shorthand (also used by RefMet), e.g. PC 16:0_18:1
 - otherwise trivial names (e.g. Phytane) or the building blocks of LipidCalculator (e.g. MAR(40:0))
+
+Conventions (see the modules for their rules):
+- trivial: literature names, e.g. Archaeol, Crenarchaeol, Phytane (trivial.py)
+- archlips: e.g. 2Gly-GDGT-0, GDGT-2a, PG-Archaeol(20:0_20:0) (archlips.py)
+- lipidmaps: LIPID MAPS shorthand and MS-DIAL names, e.g. PC 16:0_18:1, PC 34:1, Cer 18:1;O2/16:0 (lipidmaps.py)
+- blocks: building blocks joined to a name, e.g. PC-DAG 16:0/18:1, 2G-(PG-)GDGT0, PE-AR(20:0_25:1) (blocks.py)
+- pieces: building blocks separated by spaces, as for ipl_automatic_bonds, e.g. PE DAG C16:0 C18:1 (pieces.py)
 """
 from typing import Callable
 
-from LipidCalculator.nomenclature import archlips, blocks, lipidmaps, trivial
+from LipidCalculator.nomenclature import archlips, blocks, lipidmaps, pieces, trivial
 from LipidCalculator.nomenclature.lipid import Lipid, NotSupported
 
 # convention -> (parse, format), MS-DIAL uses LIPID MAPS shorthand
@@ -16,6 +23,7 @@ CONVENTIONS: dict[str, tuple[Callable[[str], Lipid], Callable[[Lipid], str | Non
     'archlips': (archlips.parse, archlips.name),
     'lipidmaps': (lipidmaps.parse, lipidmaps.name),
     'blocks': (blocks.parse, blocks.name),
+    'pieces': (pieces.parse, pieces.name),
 }
 # conventions tried for the standard name, in this order
 STANDARD_ORDER: list[str] = ['archlips', 'lipidmaps', 'trivial', 'blocks']
@@ -35,8 +43,8 @@ def parse_name(name: str, convention: str | None = None) -> Lipid:
 
 
 def lipid_name(lipid: Lipid, convention: str = 'standard') -> str | None:
-    """Name in a convention ('standard', 'archlips', 'lipidmaps', 'trivial', 'blocks'), None if the convention does
-    not cover the lipid"""
+    """Name in a convention ('standard', 'archlips', 'lipidmaps', 'trivial', 'blocks', 'pieces'), None if the
+    convention does not cover the lipid"""
     if convention == 'standard':
         return standard_name(lipid)
     return CONVENTIONS[convention][1](lipid)

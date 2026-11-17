@@ -1,7 +1,10 @@
-"""Different tools use varying formats to report adducts"""
-from typing import Literal, Self
+"""
+Adducts (ion types) like [M+H]+, [M-H2O+H]+, [2M+Na]+ or [M+2H]2+, see Adduct for the accepted notations.
+"""
+import re
+from typing import Iterable, Self
 
-from LipidCalculator.compound_creation.formula_parser import CompoundDict, parse_equation, NEG_SIGN, hill_formula
+from LipidCalculator.compound_creation.formula_parser import CompoundDict, hill_formula
 from LipidCalculator.consts import m_e
 
 
@@ -27,26 +30,35 @@ def _parse_charge(c: str):
     return sign
 
 
-def _strip_molecule_multiplicity(ipt: str) -> tuple[int, str]:
-    """e.g. M2+H --> 2"""
-    # assert ('[' not in ipt) and (']' not in ipt), 'adduct expression must not contain brackets'
-    assert 'M' in ipt, f'adduct expression must include "M" to denote molecule mass'
-    l, add_composition = ipt.split('M', 1)
-    if len(l) == 0:
-        return 1, add_composition
-    return int(l), add_composition
+_ADDUCT_MOLECULE = re.compile(r'(\d*)M(?:\[(\d+)\])?')  # e.g., 2M[3]+H --> 2, 3, square bracket term is optional
+_ADDUCT_TERM = re.compile(r'([+-])(\d*)([^+-]+)')  # sign, multiplier and characters until hte next sign
 
 
-def _get_adduct_composition(ipt: str) -> CompoundDict:
-    """It is assumed that +/-... is provided to this function, e.g. -H2O+H"""
-    assert ('[' not in ipt) and (']' not in ipt), 'adduct expression must not contain brackets'
-    assert 'M' not in ipt, f'adduct expression must not include "M" as molecule multiplcity has been stripped away already'
-
-    #  make use of parser
-    # '-e' is redundant, remove it
-    if '-e' in ipt:
-        ipt = ipt.replace('-e', '')
-    return parse_equation(ipt)
+def _parse_adduct_composition(ipt: str) -> tuple[int, int, CompoundDict]:
+    """
+    Multiplicity, isotope index and composition change of the part in square brackets, e.g.
+    'M+H' --> (1, 0, H), '2M+Na' --> (2, 0, Na), 'M[1]+Na' --> (1, 1, Na), 'M-H2O+H' --> (1, 0, -H2O + H).
+    Adduct notation differs from expressions (see formula_parser): every + and - inside the brackets is an operation
+    (the charge follows the brackets) and needs no spaces, a number in front of a formula is a multiplier (M+2H), e is
+    ignored (the electrons are given by the charge).
+    """
+    ipt = ipt.replace(' ', '')
+    m = _ADDUCT_MOLECULE.match(ipt)
+    if m is None:
+        raise ValueError(f'adduct {ipt!r} must start with M, nM or M[isotope], e.g. M+H, 2M+Na, M[1]+H')
+    multiplicity = int(m[1] or 1)
+    isotope = int(m[2] or 0)
+    rest = ipt[m.end():]
+    terms = list(_ADDUCT_TERM.finditer(rest))
+    if ''.join(t[0] for t in terms) != rest:
+        raise ValueError(f'cannot parse {rest!r} of adduct {ipt!r}, use e.g. M+H, M-H2O+H, M+2H')
+    composition = CompoundDict()
+    for term in terms:
+        sign, n, formula = term.groups()
+        if formula == 'e':
+            continue
+        composition += CompoundDict(formula) * ((1 if sign == '+' else -1) * int(n or 1))
+    return multiplicity, isotope, composition
 
 
 class Adduct:
@@ -57,25 +69,19 @@ class Adduct:
 
     def __init__(self, adduct: str = None):
         """
-        Examples:
-          different notations
-        - ION=[M+H]+
-        - ION=[M-H]-
-        - [M+H]+
-        - [M-e]+
-        - [M]+
-        - H+
-          multiply charged
-        - [M+H+H]2+
-        - [M+H2]2+
-        - [M+H+Na]2+
-          n-mers
-        - [2M+H]+
-          mixed
-        - [2M+H2]2+
-        - [M-H2O+H]+
-          wildcard
-        - [M+?]
+        NOTATION
+        - [<n>M<isotope><changes>]<charge>, e.g. [M+H]+, [2M+Na]+, [M-H2O+H]+, [M+2H]2+, [M[1]+Na]+
+        - n: number of molecules (dimers [2M+H]+), 1 is omitted
+        - isotope: index of the isotopologue in square brackets (M[1]: one 13C), alternatively the isotope can be part
+          of the changes (M+C[13]-C+H)
+        - changes: formulas (see formula_parser) added (+) or removed (-), every + and - inside the brackets is an
+          operation, spaces are ignored; a number in front of a formula multiplies it (M+2H = M+H+H = M+H2),
+          e (electrons) is ignored because they are given by the charge ([M-e]+ = [M]+)
+        - charge: after the brackets, the sign with an optional number in front (+, -, 2+, 2-)
+        - also accepted: ION=[M+H]+ (MetaboScape), H+ (short for [M+H]+), [M+?] (unknown adduct, no composition)
+
+        Examples: [M+H]+, [M-H]-, [M+NH4]+, [M+Na]+, [M+HCOO]-, [M-H2O+H]+, [M]+, [M-e]+, [M+H+Na]2+, [2M+H]+,
+        [2M+H2]2+, ION=[M+H]+, H+
 
         :param adduct: string to parse
         """
@@ -97,23 +103,13 @@ class Adduct:
 
         adduct_composition, charge_str = _split_adduct_and_charge(adduct)
         self.charge: int = _parse_charge(charge_str)
-        # multiplicity, adduct_composition = _strip_molecule_multiplicity(adduct_composition)
-        # adduct_composition: CompoundDict = _get_adduct_composition(adduct_composition)
-        composition: CompoundDict = parse_equation(adduct_composition, check_elements=False)
-        M_key: list[str] = [
-            el for el in composition.composition.keys()
-            if el.split('[')[0] == 'M'
-        ]
-        assert len(M_key) == 1, f'adduct composition must have exactly one M'
-        M_key: str = M_key[0]
-        self.multiplicity = composition.composition.pop(M_key)
-        self.isotope = int(M_key.split('[')[1].rstrip(']')) if '[' in M_key else 0
+        self.multiplicity, self.isotope, composition = _parse_adduct_composition(adduct_composition)
 
         if 'C[13]' in composition.composition:
-            assert '[' not in M_key, 'if isotopes are provided for the composition, isotope index must not be provided for M'
+            assert not self.isotope, 'if isotopes are provided for the composition, isotope index must not be provided for M'
             self.isotope += composition.composition['C[13]']
         if 'S[34]' in composition.composition:
-            assert '[' not in M_key, 'if isotopes are provided for the composition, isotope index must not be provided for M'
+            assert not self.isotope, 'if isotopes are provided for the composition, isotope index must not be provided for M'
             self.isotope += composition.composition['S[34]'] * 2
 
         # charge is part of composition so that we get correct mass
@@ -149,10 +145,12 @@ class Adduct:
         s_comp = '+' if comp.mass > 0 else '-'
         if s_comp == '-':
             comp *= -1
-        comp: str = comp.formula.replace(NEG_SIGN, '-')
+        comp: str = comp.formula.replace(' - ', '-')
         n_charges: int = abs(self.charge)
         s_charge: str = '+' if self.charge > 0 else '-'
         charge: str = f'{str(n_charges) if n_charges > 1 else ''}{s_charge}'
+        if not comp:
+            return f'[{eta}M{i}]{charge}'
         return f'[{eta}M{i}{s_comp}{comp}]{charge}'
 
     @property
@@ -172,14 +170,48 @@ class Adduct:
         composition is the composition of the ion"""
         return cls.from_props(1, charge, CompoundDict({'+': charge}))
 
-    def ion_composition(self, formula: str | CompoundDict) -> CompoundDict:
-        """Composition of the ion including the charge, e.g. C2H6O and [M+H]+ --> C2H7O+"""
-        molecule = CompoundDict(formula) if isinstance(formula, str) else formula
+    def ion_composition(self, molecule) -> CompoundDict:
+        """Composition of the ion including the charge, e.g. C2H6O and [M+H]+ --> C2H7O+. molecule: formula or
+        expression, CompoundDict, rdkit molecule, Lipid or anything else CompoundDict.from_any accepts"""
+        molecule = CompoundDict.from_any(molecule)
         ion = molecule * self.multiplicity + self.composition
         if any(count < 0 for el, count in ion.composition.items() if el not in ('+', '-')):
             adduct_name = getattr(self, "adduct", None) or self
             raise ValueError(f'adduct {adduct_name} cannot be formed from {hill_formula(molecule)}')
         return ion
+
+    def mz(self, molecule) -> float:
+        """m/z of the ion of a molecule (anything ion_composition accepts)"""
+        return self.mass_to_mz(CompoundDict.from_any(molecule).mass)
+
+
+def ion_table(molecules, adducts: Iterable[str | Adduct] = ('[M+H]+', '[M+NH4]+', '[M+Na]+')):
+    """
+    Table (pandas DataFrame) with the ions of molecules: columns name, adduct, formula (of the ion, with charge) and
+    mz. molecules: one molecule or a list or dict (name --> molecule) of them, each anything Adduct.ion_composition
+    accepts (formula, expression like '{PC 34:1}', CompoundDict, Lipid, rdkit molecule). Ions that cannot be formed
+    (e.g. [M-H2O+H]+ of a molecule without O) are skipped.
+    """
+    import pandas as pd
+
+    if isinstance(molecules, dict):
+        items = list(molecules.items())
+    elif isinstance(molecules, str) or not isinstance(molecules, Iterable):
+        items = [(str(molecules), molecules)]
+    else:
+        items = [(str(m), m) for m in molecules]
+    adducts = [a if isinstance(a, Adduct) else Adduct(a) for a in adducts]
+    rows = []
+    for name, molecule in items:
+        cd = CompoundDict.from_any(molecule)
+        for adduct in adducts:
+            try:
+                ion = adduct.ion_composition(cd)
+            except ValueError:
+                continue
+            rows.append(dict(name=name, adduct=getattr(adduct, 'adduct', None) or repr(adduct),
+                             formula=hill_formula(ion, with_charge=True), mz=adduct.mass_to_mz(cd.mass)))
+    return pd.DataFrame(rows, columns=['name', 'adduct', 'formula', 'mz'])
 
 
 if __name__ == '__main__':

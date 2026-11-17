@@ -8,7 +8,7 @@ import numpy as np
 
 from LipidCalculator import CompoundDict
 from LipidCalculator.isotopes.isotope_pattern import IsotopePattern
-from LipidCalculator.adduct.parser import _get_adduct_composition
+from LipidCalculator.adduct.parser import Adduct
 
 default_adducts = [
     '[M]+',
@@ -53,8 +53,7 @@ def get_mzs_for_molecule(
 
 
 def get_mass_from_mz_and_adduct(mz: float, adduct: str) -> float:
-    add_mass, add_c, molecule_multiplicity = _get_adduct_composition(adduct)
-    return (mz * add_c - add_mass) / molecule_multiplicity
+    return Adduct(adduct).mz_to_mass(mz)
 
 
 def get_possible_adduct_diffs(mz1, mz2, mz_precision, adducts) -> list[tuple[str, str]]:

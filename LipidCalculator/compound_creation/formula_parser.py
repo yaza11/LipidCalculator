@@ -1,10 +1,37 @@
-"""This module implements functions for parsing strings for (complex) formulae,
-making use of a custom syntax and exposing the CompoundDict class, which allows
-arithmetic operations on Compounds defined by their elemental counts."""
+"""
+Compositions (elemental counts) parsed from strings, see CompoundDict.
+
+NOMENCLATURE
+============
+Formula (a single part, e.g. C6H12O6, Mg(OH)2, C[13]C2H6O, C5H15NO4P+, H2O-2)
+- an element is a capital letter followed by lowercase letters (Na, Cl) and an optional count, which may be a
+  decimal (C6, H0.5); a count of 1 is omitted, elements may appear several times and are summed (C[13]C2 = 3 C)
+- isotopes are written as the element followed by the mass number in square brackets, e.g. C[13], H[2]2 (two
+  deuterium atoms); the most common isotope (C[12], H[1], ...) is the same as the plain element
+- groups are put in parentheses with an optional count, they can be nested: (H2O)2, Mg((OH)2)
+- the charge is written at the very end: one sign followed by an optional number (H+, H2O-2, (H2O)+2) or the sign
+  repeated (H2O++); + and - inside a formula always denote its charge, never an operation
+- a formula contains no spaces
+
+Expression (several parts, e.g. 'C6H12O6 - H2O', '- H2O + H', '2 H2O + Na+', '{PG 34:1} - {DAG 34:1}')
+- parts are separated by ' + ' or ' - ' with exactly one space on each side, so 'C6H12O6-H2O' is an error (a formula
+  with the charge 'H2O'), while 'C6H12O6 - H2O' is a difference
+- the first part may be preceded by a sign, with or without a space: '-H2O', '- H2O + H'
+- a part may be preceded by a multiplier and a space: '2 H2O', '0.5 C2H4'; a number directly in front of a formula
+  (2H2O) is not allowed, write '2 H2O' or '(H2O)2'
+- a part in curly braces is the name of a lipid in any supported naming convention (see LipidCalculator.nomenclature,
+  e.g. '{PC 16:0_18:1}', '{Archaeol}', '{PE DAG C16:0 C18:1}'), it stands for the composition of the molecule
+- the charges of the parts add up: 'C6H12O6 + Na+' has the charge +1, 'C6H12O6 - H+' the charge -1
+- an empty string is the empty composition
+
+Formatting (CompoundDict.formula) follows the same rules, so formatted compositions can be parsed again: positive
+counts first, negative counts after ' - ' (e.g. 'C2 - H2O', '-H2O' if there are no positive counts), the charge is
+put on the positive part if there is one.
+"""
 from __future__ import annotations
 
-from typing import ItemsView, Iterable, Callable, Literal
-from typing import Self
+import re
+from typing import ItemsView, Iterable, Self
 
 from rdkit.Chem import Mol, GetFormalCharge
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
@@ -13,10 +40,16 @@ from LipidCalculator.formulae_generation.constants_for_checks import EL_TO_DBE, 
 from LipidCalculator.isotopes.isotopes import isotope_mass, element_to_most_common_isotope_notation
 from LipidCalculator.isotopes.elements import elements
 
+# heavy minus sign, used by earlier versions to mark negative counts in formulas (only read by CompoundDict.from_diff)
 NEG_SIGN: str = chr(0x2796)
 ALPHABET: str = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 NUMBERS: str = '0123456789'
 VALID_CHARACTERS: set[str] = set(ALPHABET.lower() + ALPHABET.upper() + NUMBERS + '.()[]')
+# separators of the parts of an expression
+PART_SEPARATORS: tuple[str, str] = (' + ', ' - ')
+_MULTIPLIER = re.compile(
+    r'(\d+(?:\.\d+)?) (\S.*)')  # integer (or float) part followed by space and non-whitespace character
+_ONLY_CHARGE = re.compile(r'[+-]\d*')  # + or - followed by zero or more digits
 
 
 def get_charge_from_str(formula: str) -> int:
@@ -31,128 +64,8 @@ def remove_charge(formula: str) -> str:
     return formula.strip('+-')
 
 
-def ignore_square_brackets(s: str) -> str:
-    """
-    Ignore everything in square brackets (isotope type does not matter for element dict)
-    """
-    s_new = ''
-    encountered_bracket_open = False
-    for char in s:
-        if char == '[':
-            encountered_bracket_open = True
-            continue
-        elif char == ']':
-            encountered_bracket_open = False
-            continue
-
-        if not encountered_bracket_open:
-            s_new += char
-    return s_new
-
-
-def group_start_end(
-        s, start_function: Callable[[str], bool], end_function: Callable[[str], bool], start_end_symbols: Iterable
-):
-    bracket_start, bracket_end = start_end_symbols
-    s_new: str = ''
-    encountered_start: bool = False
-    for char in s:
-        if start_function(char):
-            s_new += bracket_start + char
-            encountered_start = True
-            continue
-        # encountering end of element-count pair
-        if encountered_start and (end_function(char)):
-            s_new += char + bracket_end
-            encountered_start = False
-            continue
-        # in all other cases just append symbol
-        s_new += char
-    return s_new
-
-
 def is_part_of_numeric(x: str) -> bool:
     return x.isdigit() or (x == '.')
-
-
-def numeric_ends(char: str) -> bool:
-    """numeric or lowercase"""
-    # islower only returns True if all symbols are lowercase letters
-    return not (char.islower() or is_part_of_numeric(char))
-
-
-def new_group(x: str) -> bool:
-    return x in '({'
-
-
-def end_group(x: str) -> bool:
-    return x in '})'
-
-
-def bracket_numbers(s: str) -> str:
-    return group_start_end(s, is_part_of_numeric, lambda x: not is_part_of_numeric(x), '()')
-
-
-def group_element_count(s: str) -> str:
-    """
-    identify start and end of elements and their counts
-    """
-    return group_start_end(s,
-                           start_function=lambda x: x.isupper(),
-                           end_function=lambda x: end_group(x) or (x.isupper()) or (x in ''),
-                           start_end_symbols='{}')
-
-
-def format_charge(s: str) -> str:
-    """identify charge by +/- or ^{+/-...} (which is how the output will be formatted)"""
-    return group_start_end(s, start_function=lambda x: x in '+-', end_function=..., start_end_symbols='{}')
-
-
-def insert_operations(s: str) -> str:
-    """add * before (, add + before { and replace NEG_SIGN by -"""
-    s = s.replace(NEG_SIGN, '-')
-    s_new = ''
-    last_idx: int = len(s) - 1
-    for idx, char in enumerate(s):
-        if last_idx:
-            continue
-        if char == '}':
-            # check that next index is another group or bracket
-            if (s[idx + 1] in '({'):
-                s_new += '+'
-        elif char == ')':
-            if (s[idx + 1] in '({'):
-                s_new += '*'
-    return s_new
-
-
-def insert_elementary_cds(s: str) -> str:
-    # turn {Xnum} into {"X": num} for evaluation
-    pre_dict = 'CompoundDict('
-    post_dict = ', skip_cleaning=True)'
-
-    s_new = ''
-    encountered_opening = False
-    encountered_start_numeric = False
-    for char in s:
-        if char == '{':  # found start of
-            encountered_opening = True
-            encountered_start_numeric = False
-            s += pre_dict + '{\'' + char
-            continue
-        # check for start of number
-        if not encountered_start_numeric and is_numeric(char):
-            ...
-
-
-def better_parser(s: str) -> CompoundDict:
-    s = ignore_square_brackets(s)
-    s = bracket_numbers(s)
-    s = group_element_count(s)
-    s = format_charge(s)
-    s = insert_operations(s)
-    s = insert_elementary_cds(s)
-    return eval(s)
 
 
 def lexer(s: str) -> str:
@@ -160,8 +73,8 @@ def lexer(s: str) -> str:
     Turn a sum formula into an algebraic expression by adding + and *
     operators and brackets.
     """
-    assert set(s).issubset(VALID_CHARACTERS), \
-        f'formula contains invalid characters: {set(s) - VALID_CHARACTERS}'
+    if not set(s).issubset(VALID_CHARACTERS):
+        raise ValueError(f'formula {s!r} contains invalid characters: {set(s) - VALID_CHARACTERS}')
 
     def get_type(char_: str) -> None | str:
         if char_.isalpha() and char_.isupper():
@@ -212,43 +125,134 @@ def lexer(s: str) -> str:
 
 
 def parse_formula(s: str) -> CompoundDict:
-    def check_only_numeric_after_charge(chars: str):
-        assert all([is_part_of_numeric(c) or (c == sym) for c in
-                    chars]), f'charge contains non-numeric symbols, make sure provided string ends in number, you provided {chars}'
-
+    """Composition of a single formula (see the module docstring), use parse_expression for expressions"""
     if len(s) == 0:
         return CompoundDict({})
+    if ' ' in s:
+        raise ValueError(f'formula {s!r} contains spaces, separate the parts of an expression by " + " or " - "')
     # remove redundant brackets
     s = s.replace('()', '')
     if s.startswith('(') and s.endswith(')'):
         return parse_formula(s[1:-1])
 
     # handle charge first
-    if (sym := '+') in s:
-        s, charge = s.split('+', 1)
-        check_only_numeric_after_charge(charge)
-        charge = int(charge) if charge.isdigit() else len(charge) + 1
-    elif (sym := '-') in s:
-        s, charge = s.split('-', 1)
-        check_only_numeric_after_charge(charge)
-        charge = int(charge) if charge.isdigit() else len(charge) + 1
-    else:
-        charge = 0
+    if '+' in s and '-' in s:
+        raise ValueError(f'{s!r}: the charge of a formula has one sign (e.g. H2O+, H2O-2), parts of an expression are '
+                         f'separated by " + " or " - " (with spaces)')
+    charge, sign = 0, None
+    for sign in '+-':
+        if sign in s:
+            s, charge_str = s.split(sign, 1)
+            if not (charge_str.isdigit() or charge_str == sign * len(charge_str)):
+                raise ValueError(
+                    f'{s + sign + charge_str}: + and - in a formula denote its charge and can only be followed by '
+                    f'a number or more of the same sign (e.g. H2O-2, H2O--), parts of an expression are separated '
+                    f'by " {sign} " (with spaces)')
+            charge = int(charge_str) if charge_str.isdigit() else len(charge_str) + 1
+            break
 
     s = lexer(s)
     to_eval = s.replace('{', 'CompoundDict({"').replace('}', '": 1}, skip_cleaning=True)')
-    cd = eval(
-        to_eval
-    )
+    cd = eval(to_eval) if to_eval else CompoundDict({}, skip_cleaning=True)
 
     if charge != 0:
-        cd += CompoundDict({sym: charge}, skip_cleaning=True)
+        cd += CompoundDict({sign: charge}, skip_cleaning=True)
     cd.clean()
     return cd
 
 
+def _split_parts(expr: str) -> list[tuple[int, str]]:
+    """'- H2O + 2 H' --> [(-1, 'H2O'), (1, '2 H')], separators inside curly braces are ignored"""
+    s = expr.strip()
+    sign = 1
+    # leading sign
+    if s[:1] in '+-' and not _ONLY_CHARGE.fullmatch(s):
+        sign = -1 if s[0] == '-' else 1
+        # continue after sign
+        s = s[1:].lstrip(' ')
+    parts: list[tuple[int, str]] = []
+    depth, start, i = 0, 0, 0
+    while i < len(s):
+        if s[i] == '{':
+            depth += 1
+        elif s[i] == '}':
+            depth -= 1
+            if depth < 0:
+                raise ValueError(f'unmatched "}}" in {expr!r}')
+        elif depth == 0 and s.startswith(PART_SEPARATORS, i):
+            parts.append((sign, s[start:i]))
+            sign = 1 if s[i + 1] == '+' else -1
+            i += 3
+            start = i
+            continue
+        i += 1
+    if depth != 0:
+        raise ValueError(f'unmatched "{{" in {expr!r}')
+    parts.append((sign, s[start:]))
+    return parts
+
+
+def _named_composition(name: str) -> CompoundDict:
+    """Composition of the molecule with a lipid name (any convention of LipidCalculator.nomenclature)"""
+    from LipidCalculator.nomenclature.lipid import Lipid
+    return Lipid.parse(name).composition
+
+
+def parse_expression(expr: str, check_elements: bool = True) -> CompoundDict:
+    """
+    Composition of a formula or an expression of several parts, e.g. 'C6H12O6 - H2O', '- H2O + H', '2 H2O + Na+',
+    '{PG 34:1} - {DAG 34:1}'. See the module docstring for the rules. check_elements: only allow element symbols
+    (and isotopes of elements).
+    """
+    if not expr.strip():
+        return CompoundDict(check_elements=check_elements)
+    if NEG_SIGN in expr:
+        raise ValueError(f'{expr!r}: separate parts by " - " instead of {NEG_SIGN}')
+    composition: dict[str, int | float] = {}
+    for sign, part in _split_parts(expr):
+        multiplier = 1
+        if m := _MULTIPLIER.fullmatch(part):
+            multiplier = float(m[1]) if '.' in m[1] else int(m[1])
+            part = m[2]
+        if not part:
+            raise ValueError(f'{expr} contains an empty part, separate parts by " + " or " - "')
+        if part.startswith('{') and part.endswith('}') and part.count('{') == 1:
+            cd = _named_composition(part[1:-1].strip())
+        elif '{' in part or '}' in part:
+            raise ValueError(f'{part!r}: a name must be the whole part, e.g. "2 {{PC 34:1}}"')
+        elif ' ' in part:
+            raise ValueError(f'{part!r} in {expr!r}: spaces are only allowed around " + " and " - " and after a '
+                             f'multiplier ("2 H2O")')
+        elif part[0].isdigit():
+            raise ValueError(f'{part!r}: separate a multiplier from the formula by a space ("2 H2O") or use '
+                             f'parentheses ("(H2O)2")')
+        else:
+            cd = parse_formula(part)
+        for key, value in cd.composition.items():
+            composition[key] = composition.get(key, 0) + sign * multiplier * value
+    # whole numbers from decimal multipliers as int (0.5 C2H4 --> CH2)
+    composition = {key: int(v) if isinstance(v, float) and v.is_integer() else v for key, v in composition.items()}
+    return CompoundDict(composition, check_elements=check_elements)
+
+
+def parse_equation(eq: str, check_elements: bool = True) -> CompoundDict:
+    """Same as parse_expression (kept for backwards compatibility)"""
+    return parse_expression(eq, check_elements=check_elements)
+
+
 class CompoundDict:
-    """Wrapper around dicts."""
+    """
+    Elemental composition (element or isotope --> count, the charge under the keys '+' or '-') that supports
+    arithmetic: cd1 + cd2, cd1 - cd2, 2 * cd. Counts may be negative (differences, e.g. neutral losses).
+
+    Create it from
+    - a formula or an expression (see the module docstring for the rules):
+      CompoundDict('C6H12O6'), CompoundDict('C6H12O6 - H2O'), CompoundDict('2 H2O + Na+'),
+      CompoundDict('{PG 34:1} - {DAG 34:1}')
+    - a dict: CompoundDict({'C': 6, 'H': 12, 'O': 6}), CompoundDict({'H': 1, '+': 1})
+    - an rdkit molecule: CompoundDict.from_mol(mol)
+    - anything with a composition (Lipid, Compound, Mol, str, dict): CompoundDict.from_any(x)
+    """
     _elements_sorting: list = 'C H'.split()
     _check_elements: bool = True
 
@@ -258,6 +262,7 @@ class CompoundDict:
             skip_cleaning=False,
             check_elements=True
     ):
+        """check_elements: only allow element symbols (and isotopes of elements) as keys"""
         if skip_cleaning:  # premature exit without checking keys and cleaning
             self._composition: dict[str, float | int] = compound_dict
             return
@@ -268,17 +273,16 @@ class CompoundDict:
             f'provided input {compound_dict} is neither dict nor string (got type {type(compound_dict)})'
 
         if isinstance(compound_dict, str):
-            self._composition: dict[str, float | int] = parse_formula(
-                compound_dict
+            self._composition: dict[str, float | int] = parse_expression(
+                compound_dict, check_elements=check_elements
             ).composition
         else:
             self._composition: dict[str, float | int] = compound_dict
 
         if check_elements:
-            assert all([
-                key.split('[')[0] in (elements + ['+', '-'])
-                for key in self.composition
-            ]), "provided dict contains invalid element(s)"
+            invalid = [key for key in self.composition if key.split('[')[0] not in elements + ['+', '-']]
+            if invalid:
+                raise ValueError(f'invalid element(s) {invalid}')
         else:
             self._check_elements = check_elements
 
@@ -286,12 +290,28 @@ class CompoundDict:
 
     @classmethod
     def from_mol(cls, mol: Mol) -> Self:
+        """Composition (including the net formal charge) of an rdkit molecule"""
         assert isinstance(mol, Mol), f'provided Molecule must be instance of {type(Mol)}, but got {type(mol)}'
-        f_mol = CalcMolFormula(mol)
+        # CalcMolFormula appends the charge (e.g. C5H14NO+), the net charge is taken from the formal charges
+        cd = parse_formula(re.sub(r'[+-]\d*$', '', CalcMolFormula(mol)))
         charge = GetFormalCharge(mol)
-        f_charge = ('+' if charge > 0 else '-') + str(abs(charge))
-        cd = cls(f'{f_mol}{f_charge}')
+        if charge:
+            cd += cls({'+': charge})
         return cd
+
+    @classmethod
+    def from_any(cls, x) -> Self:
+        """Composition of a CompoundDict (returned as is), formula or expression (str), dict, rdkit molecule or an
+        object with a composition attribute (e.g. Lipid, Compound)"""
+        if isinstance(x, CompoundDict):
+            return x
+        if isinstance(x, str | dict):
+            return cls(x)
+        if isinstance(x, Mol):
+            return cls.from_mol(x)
+        if (composition := getattr(x, 'composition', None)) is not None:
+            return cls.from_any(composition)
+        raise TypeError(f'cannot get a composition from {type(x).__name__}')
 
     @classmethod
     def from_elemental_dict(cls, ipt: dict[str, int | float]) -> Self:
@@ -300,13 +320,9 @@ class CompoundDict:
 
     @classmethod
     def from_diff(cls, ipt: str) -> Self:
-        if NEG_SIGN in ipt:
-            assert ipt.count(NEG_SIGN) <= 1, f'found more than one {NEG_SIGN}'
-            pos, neg = ipt.split(NEG_SIGN)
-            cd = cls(pos) - cls(neg)
-        else:
-            cd = cls(ipt)
-        return cd
+        """Legacy: formulas with negative counts after a heavy minus sign (NEG_SIGN), e.g. 'C6' + NEG_SIGN + 'O2',
+        new formulas use ' - ' (see the module docstring)"""
+        return cls(ipt.replace(NEG_SIGN, ' - '))
 
     def _clean_charge(self) -> None:
         """Make sure that only either + or - entry exists and that their values or positive or zero"""
@@ -338,6 +354,8 @@ class CompoundDict:
 
     @property
     def formula(self) -> str:
+        """Formula that can be parsed again, e.g. 'C6H12O6', 'C5H15NO4P+', 'C2 - H2O', '-H2O' (see the module
+        docstring), C and H first if there is carbon, otherwise alphabetical"""
         self.clean()
 
         out_pos = ''  # part of the formular with positive atom counts
@@ -365,6 +383,13 @@ class CompoundDict:
             else:
                 out_neg += el + str(-ct)
 
+        if not que:  # only a charge
+            if not (_has_pos_charge or _has_neg_charge):
+                return ''
+            key = '+' if _has_pos_charge else '-'
+            c = str(round(self.composition[key], 2))
+            return key + ('' if c == '1' else c)
+
         # always put charge on positive part, if available
         if _has_pos_charge:
             c = str(round(self.composition['+'], 2))
@@ -383,12 +408,12 @@ class CompoundDict:
             else:
                 out_neg += '+' + c
 
-        # use heavy minus sign to mark negative atom counts
-        out = out_pos
-        if len(out_neg) > 0:
-            out += NEG_SIGN + out_neg
-
-        return out
+        # negative counts as a difference (parsable as an expression)
+        if not out_neg:
+            return out_pos
+        if not out_pos:
+            return '-' + out_neg
+        return f'{out_pos} - {out_neg}'
 
     @property
     def charge(self) -> int | float:
@@ -546,73 +571,6 @@ def hill_formula(cd: CompoundDict | dict[str, int] | str, with_charge: bool = Fa
     return out
 
 
-def parse_equation(eq: str, check_elements: bool = True) -> CompoundDict:
-    """
-    Transform an expression to a compound dict. Constituents must not be charged and multiplicity must be added as index
-    (so instead of 2 H2O write (H2O)2). Example: '- H2O + H'
-    """
-    if len(eq) == 0:
-        return CompoundDict()
-
-    eq.replace(NEG_SIGN, ' - ')
-    eq = eq.replace(' ', '')
-    if (not eq.startswith('-')) and (not eq.startswith('+')):  # make sure each constituent is preceded by + or -
-        eq = '+' + eq
-    parts: list[str] = []
-    links: list[Literal['+', '-']] = [eq[0]]
-    mults: list[int] = []
-
-    # add * if a letter follows a number
-    mult = ''
-    part = ''
-    is_mult: bool = True
-    is_part: bool = False
-    for idx, s in enumerate(eq[1:]):
-        if is_mult:  # check if we are currently running over multiplicty symbols
-            assert not s.islower(), (f'Multiplicty must be ended by an upper case '
-                                     f'letter to indicate element ({eq[:idx]}')
-            if s.isnumeric():  # multiplicty number continues
-                mult += s
-                continue
-            elif s.isalpha() or s == '(':
-                # flush
-                mults.append(mult)
-                mult = ''
-                is_mult = False
-                is_part = True  # next comes part
-            else:
-                raise ValueError(eq[:idx])
-        if is_part:
-            if s in '+-':  # terminates part
-                parts.append(part)
-                part = ''
-                is_part = False
-                is_mult = True
-                links.append(s)
-                continue
-            else:
-                part += s
-    # last flush is not triggered but must be part
-    parts.append(part)
-
-    # build equation from parts
-    expr = ''
-    for link, mult, part in zip(links, mults, parts):
-        if mult == '':
-            mult = '1'
-        expr += f' {link} {mult}*CompoundDict("{part}", check_elements={check_elements})'
-
-    return eval(expr)
-
-
-def test_neg():
-    s = f'C6{NEG_SIGN}O2'
-    cd = CompoundDict(s)
-    print(cd.composition)
-    print(cd.formula)
-    return cd
-
-
 def test_performance():
     import time
     from tqdm import tqdm
@@ -637,59 +595,3 @@ def test_performance():
                         cd.formula
     t1 = time.time()
     print(f'took {t1 - t0:.3f} s for {n_iter} iterations')
-
-
-def test_parsing():
-    s = 'Mg((OH3)(AlC)2)4Pb[21]O23.33'
-    print('inpt', s)
-    s = ignore_square_brackets(s)
-    print('ignoring []', s)
-    s = bracket_numbers(s)
-    print('() rd numbers', s)
-
-
-def test_eq():
-    print(parse_equation('2H2O'))
-    print(parse_equation('12H2O'))
-    print(parse_equation('-2H2O'))
-    print(parse_equation('-2H2O - K'))
-    print(parse_equation('C[13] - C[12]'))
-    print(parse_equation('M + NH4', check_elements=False))
-    print(parse_equation('M[2] + NH4', check_elements=False))
-    print(parse_equation('M+H-(H2O)2', check_elements=False))
-
-
-if __name__ == '__main__':
-    pass
-
-    test_eq()
-    # print(lexer(NEG_SIGN + 'H2O'))
-    # parse_formula('((C6H12O6)())')
-
-    # d = CompoundDict('C6H12O6N+')
-    # c = CompoundDict('C6H14O7-')
-    # f = d - c
-    #
-    # # charge should be considered part of the molecule, so negating the formula also negates the charge
-    # # so can safely parse the string by splitting at negative signs
-    # # if this does not work, the input is malformatted
-    #
-    # print(f.formula)
-    # f2 = CompoundDict(f.formula)
-    # print(f2.formula)
-
-    # test_neg()
-
-    eq = '-H2O + H'
-    eq = 'H+H'
-    # print(parse_equation(eq))
-
-    # e_plus = CompoundDict('H-').mass - CompoundDict('H').mass
-    # formula_c37_3 = 'C37H70ONa'
-    # formula_cren = 'C82H154O6Na'
-    # mz_C37_3 = CompoundDict(formula_c37_3).mass - e_plus
-    # mz_cren = CompoundDict(formula_cren).mass - e_plus
-    # parse_formula('H+H')
-
-    # for i in range(5):
-    #     test_performance()

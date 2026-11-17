@@ -15,7 +15,7 @@ from LipidCalculator.consts import m_e
 from LipidCalculator.isotopes.standards_and_deltas import f_VPDB_C13, f_VSMOV_H2, ATOM2ISOS, DEFAULT_MASS_TOLERANCE, \
     C13C12to_delta13C, H2H1to_delta13C, O17O16to_delta17O, S34S32to_delta34S, delta13C_to_f, delta2H_to_f, \
     delta17O_to_f, delta34S_to_f
-from LipidCalculator.adduct.parser import _get_adduct_composition, Adduct
+from LipidCalculator.adduct.parser import Adduct
 from LipidCalculator.isotopes.isotopes import isotope_properties as isotope_properties
 
 import IsoSpecPy as isospec
@@ -435,8 +435,8 @@ def predict_deltas_for_ms1(
     ...
     mzs = ms1_pattern.mzs
     # convert to M using adduct_type
-    adduct_mass, adduct_charge, *_ = _get_adduct_composition(adduct_type, format_template='metaboscape')
-    Ms = [mz * adduct_charge - adduct_mass for mz in mzs]
+    adduct = Adduct(adduct_type)
+    Ms = [adduct.mz_to_mass(mz) for mz in mzs]
     iso_pattern = IsotopePattern(
         masses=Ms,
         intensities=ms1_pattern.intensities
