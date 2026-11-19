@@ -19,25 +19,34 @@ MSDIAL_GLYCERO: dict[str, list[str]] = {
     'DGCC': ['DGCC'], 'DG': [], 'LPC': ['PC'], 'LPE': ['PE'], 'LPS': ['PS'], 'LPG': ['PG'], 'LPI': ['PI'],
     'LPA': ['P'], 'LDGTS': ['TMHS'], 'LDGCC': ['DGCC'], 'MG': [], 'TG': ['Acyl'], 'HBMP': ['APG'], 'BMP': ['APG'],
     'ADGGA': ['AGluA'], 'CL': ['PGPA'],
+    # LIPID MAPS (LMSD) and Goslin spellings
+    'PEth': ['PEth'], 'PEt': ['PEth'], 'PE-NMe': ['PME'], 'PE-NMe2': ['PDME'],
 }
+# other spellings of classes -> the class above
+CLASS_ALIASES: dict[str, str] = {'LBPA': 'BMP'}
 # lyso lipids get an empty chain at sn-2
 MSDIAL_LYSO: set[str] = {'LPC', 'LPE', 'LPS', 'LPG', 'LPI', 'LPA', 'LDGTS', 'LDGCC', 'MG'}
 # MS-DIAL class -> head groups on the ceramide core
 MSDIAL_SPHINGO: dict[str, list[str]] = {
     'Cer': [], 'SM': ['PC'], 'HexCer': ['1G'], 'Hex2Cer': ['2G'], 'Hex3Cer': ['3G'], 'SHexCer': ['Sulfo-Gly'],
     'CerP': ['P'], 'GM3': ['GM3'], 'AHexCer': ['AHex'], 'PI-Cer': ['PI'], 'SPB': [], 'SL': [],
+    # LIPID MAPS (LMSD) and Goslin spellings
+    'IPC': ['PI'], 'NeuAcHex2Cer': ['GM3'], 'Hex2NeuAcCer': ['GM3'],
 }
 # MS-DIAL class with one or two chains on a fixed skeleton -> core
 MSDIAL_ACYL: dict[str, str] = {'CE': 'CE', 'CAR': 'CAR', 'VAE': 'VAE', 'NAE': 'NAE', 'NAGly': 'NAGly',
                                'NAGlySer': 'NAGlySer', 'NAOrn': 'OL'}
 CHAIN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O))*'
+# positions (and geometry) of double bonds after a chain, e.g. 20:5(5Z,8Z,11Z,14Z,17Z)
+DOUBLE_BOND_POSITIONS = re.compile(r'(\d+:\d+)\((?:\d+[EZ]?,)*\d+[EZ]?\)')
 # chains of glycerolipids, oxidized chains (hydroxyl groups) in LIPID MAPS (;O, ;O2) or MS-DIAL notation (;2O)
 GLYCERO_CHAIN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O\d*))*'
 
-# head groups (single) -> class of glycero(phospho)lipids and sphingolipids
+# head groups (single) -> class of glycero(phospho)lipids and sphingolipids, as written in the LIPID MAPS Structure
+# Database (LMSD), MS-DIAL classes for those that are not in LMSD (DGGA, PMeOH)
 GLYCERO_CLASS: dict[str | None, str] = {
     None: 'DG', 'PC': 'PC', 'PE': 'PE', 'PS': 'PS', 'PG': 'PG', 'PI': 'PI', 'P': 'PA', 'PMeOH': 'PMeOH',
-    'PEth': 'PEtOH', '1G': 'MGDG', '2G': 'DGDG', 'SQ': 'SQDG', 'TMHS': 'DGTS', 'GluA': 'DGGA', 'DGCC': 'DGCC',
+    'PEth': 'PEth', 'PME': 'PE-NMe', 'PDME': 'PE-NMe2', '1G': 'MGDG', '2G': 'DGDG', 'SQ': 'SQDG', 'TMHS': 'DGTS', 'GluA': 'DGGA', 'DGCC': 'DGCC',
     'Acyl': 'TG',
 }
 # number of chains of the molecular species (if not two)
@@ -45,7 +54,8 @@ GLYCERO_N_CHAINS: dict[str, int] = {'TG': 3}
 LYSO_CLASS: dict[str, str] = {'DG': 'MG', 'PC': 'LPC', 'PE': 'LPE', 'PS': 'LPS', 'PG': 'LPG', 'PI': 'LPI',
                               'PA': 'LPA', 'DGTS': 'LDGTS', 'DGCC': 'LDGCC'}
 SPHINGO_CLASS: dict[str | None, str] = {None: 'Cer', 'PC': 'SM', '1G': 'HexCer', '2G': 'Hex2Cer', '3G': 'Hex3Cer',
-                                        'Sulfo-Gly': 'SHexCer', 'P': 'CerP', 'GM3': 'GM3', 'PI': 'PI-Cer'}
+                                        'Sulfo-Gly': 'SHexCer', 'P': 'CerP', 'GM3': 'NeuAcHex2Cer',
+                                        'PI': 'IPC'}
 SPHINGO_CORES: dict[str, str] = {'CER': 'O2', 'DHCER': 'O2', 'PCER': 'O3'}
 
 
@@ -104,14 +114,16 @@ def parse(name: str) -> Lipid:
     Building blocks for names in LIPID MAPS/MS-DIAL notation, e.g. PC 16:0_18:1, Cer 18:1;2O/16:0;(2OH),
     TG 16:0_18:1_18:2, TG 54:3, TG 18:1;O_16:0_18:0, TG 52:3;O2
 
+    Positions and geometry of double bonds (e.g. 18:1(9Z)) are dropped, the building blocks do not define them.
     """
+    name = DOUBLE_BOND_POSITIONS.sub(r'\1', name)
     if m := re.fullmatch(r'CoQ(\d+)', name):
         return Lipid(core='UQ', core_chains=f'{m[1]}:{m[1]}', family='MS-DIAL CoQ')
     # capture groups cls and rest (separated by space)
     m = re.fullmatch(r'(?P<cls>[A-Za-z0-9-]+) (?P<rest>.+)', name.strip())
     if m is None:
         raise NotSupported('unknown lipid type')
-    cls, rest = m['cls'], m['rest']
+    cls, rest = CLASS_ALIASES.get(m['cls'], m['cls']), m['rest']
     if '(d' in rest:
         raise NotSupported('isotope labelled standard')
     family = f'MS-DIAL {cls}'

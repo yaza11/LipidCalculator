@@ -47,10 +47,35 @@ def parse_name(name: str, convention: str | None = None) -> Lipid:
     if normalized is not None and normalized != name:
         for key, (parse, _) in CONVENTIONS.items():
             try:
-                return parse(normalized)
+                lipid = parse(normalized)
             except NotSupported as e:
                 errors.append(f'{key} ({normalized}): {e}')
+                continue
+            _check_goslin_formula(name, normalized, lipid)
+            return lipid
     raise NotSupported(f'could not parse "{name}" ({"; ".join(errors)})')
+
+
+def _check_goslin_formula(name: str, normalized: str, lipid: Lipid) -> None:
+    """The lower level of the normalized name can lose information that the building blocks need (e.g. estolides,
+    TG 16:0;5O(FA 18:0)/16:0/16:0 becomes TG 34:1;O2/16:0/16:0, a chain with a double bond instead of an ester), so
+    the formula of the lipid must be the one Goslin computes for the original name"""
+    import re
+    from LipidCalculator.nomenclature.shorthand import sum_formula
+    expected = sum_formula(name)
+    if expected is None:
+        return
+
+    def neutral(formula: str) -> str:
+        return re.sub(r'[+-]\d*$', '', formula)
+    try:
+        formula = lipid.formula
+    except Exception as e:
+        raise NotSupported(f'{name} ({normalized}) cannot be built: {e}') from None
+    from LipidCalculator.compound_creation.formula_parser import CompoundDict
+    if CompoundDict(neutral(formula)).composition != CompoundDict(neutral(expected)).composition \
+            and lipid.composition.charge == 0:
+        raise NotSupported(f'{name} is read as {normalized} ({formula}), but its formula is {expected}')
 
 
 def lipid_name(lipid: Lipid, convention: str = 'standard') -> str | None:
