@@ -28,7 +28,7 @@ from rdkit import Chem, RDLogger
 from LipidCalculator.adduct.parser import Adduct
 from LipidCalculator.compound_creation.formula_parser import CompoundDict, hill_formula
 from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import TETRAETHER_FAMILIES, archlips_cores
-from LipidCalculator.compound_groups.intact_polar_lipids.chains import max_double_bonds
+from LipidCalculator.compound_groups.intact_polar_lipids.chains import Chain, max_double_bonds
 from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import ipl_automatic_bonds
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES, CORE_GROUPS, \
     HEAD_GROUPS, chain_targets, n_head_attachments, pieces_of
@@ -93,7 +93,7 @@ def kmd_row(composition: CompoundDict, **meta) -> dict:
 # ---------------------------------------------------------------------------------------------------------------------
 def _reference_chains(targets: list[tuple[int, int]]) -> list[str]:
     """Saturated chains (apart from double bonds in the piece), C16 or C18 for sphingoid bases"""
-    return [f'C{max(16 if n_c < 2 else 18, n_c + 1)}:{n_db}' for n_c, n_db in targets]
+    return [str(Chain(max(16 if n_c < 2 else 18, n_c + 1), n_db)) for n_c, n_db in targets]
 
 
 def _standard_name(head: str, core: str, chains: list[str]) -> str:

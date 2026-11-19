@@ -71,8 +71,7 @@ from rdkit import Chem, RDLogger
 from tqdm import tqdm
 
 from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import TETRAETHER_FAMILIES
-from LipidCalculator.compound_groups.intact_polar_lipids.chains import format_chain, max_double_bonds, \
-    n_unspecified_hydroxy, parse_chain, spread
+from LipidCalculator.compound_groups.intact_polar_lipids.chains import Chain, max_double_bonds, spread
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES, HEAD_GROUPS, \
     CORE_GROUPS, chain_targets, n_head_attachments, pieces_of, get_smiles
 from LipidCalculator.compound_groups.kendrick_mass_defects import kendrick_mass, kendrick_mass_defect, nominal_mass
@@ -149,10 +148,10 @@ def _chain_lipids(heads: tuple[str, ...], core: str, targets: list[tuple[int, in
                 db_sph, db_acyl = 0, double_bonds
                 if db_acyl > max(c_acyl - 2, 0):
                     continue
-            chains = (format_chain(c_sph, db_sph, 0), format_chain(c_acyl, db_acyl, hydroxy))
+            chains = (Chain(c_sph, db_sph), Chain(c_acyl, db_acyl, hydroxy=hydroxy))
         else:
-            chains = (format_chain(carbons, double_bonds, hydroxy),)
-        yield Lipid(heads, core, chains)
+            chains = (Chain(carbons, double_bonds, hydroxy=hydroxy),)
+        yield Lipid(heads, core, tuple(map(str, chains)))
 
 
 def _archaeol_chains(settings: AtlasSettings) -> Iterator[str]:
@@ -257,13 +256,12 @@ def _species_fallback(lipid: Lipid) -> Lipid:
     """Split a sum composition so that every chain contains at least the carbons and double bonds of its piece (the
     even split of ipl_automatic_bonds may put a double bond of the core into the wrong chain)"""
     targets = [t for piece in (lipid.core, *lipid.heads) for t in chain_targets(get_smiles(piece))]
-    carbons, double_bonds, modifications = parse_chain(lipid.chains[0])
-    n_oh = n_unspecified_hydroxy(modifications)
+    chain = Chain.parse(lipid.chains[0])
     n = len(targets)
     min_db = [db for _, db in targets]
-    dbs = [a + b for a, b in zip(min_db, spread(double_bonds - sum(min_db), n))]
-    return Lipid(lipid.heads, lipid.core, tuple(format_chain(c, db, oh) for c, db, oh in
-                                                zip(spread(carbons, n), dbs, spread(n_oh, n))))
+    dbs = [a + b for a, b in zip(min_db, spread(chain.double_bonds - sum(min_db), n))]
+    return Lipid(lipid.heads, lipid.core, tuple(str(Chain(c, db, hydroxy=oh)) for c, db, oh in
+                                                zip(spread(chain.carbons, n), dbs, spread(chain.hydroxy, n))))
 
 
 def aromaticity_index(c: Counter, modified: bool = False) -> float:

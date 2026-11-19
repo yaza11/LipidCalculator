@@ -34,8 +34,7 @@ from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 from rdkit.Chem.rdchem import Mol, Atom
 
-from LipidCalculator.compound_groups.intact_polar_lipids.chains import CHAIN_PLACEHOLDER, is_chain, parse_chain, \
-    split_sum_composition, chain_smiles, hydroxy_indices, chain_name_smiles
+from LipidCalculator.compound_groups.intact_polar_lipids.chains import CHAIN_PLACEHOLDER, Chain, is_chain
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import PLACEHOLDER_ELEMENTS, \
     HEAD_PLACEHOLDER, get_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, HEAD_GROUPS, CORE_GROUPS, \
     CHAINS_IN_ISOPRENE_UNITS, CHAIN_PLACEHOLDERS, implicit_chain
@@ -178,9 +177,9 @@ def get_struct(inpt: str | tuple[int, int]) -> str:
     name of an IPL piece. Raises KeyError if the name is unknown."""
     if not isinstance(inpt, str):
         assert len(inpt) == 2
-        return chain_smiles(*inpt)
+        return Chain(*inpt).smiles()
     if is_chain(inpt):
-        return chain_name_smiles(inpt)
+        return Chain.parse(inpt).smiles()
     if is_block_core(inpt):
         # isoprenoid core build from isoprene units, e.g. GDGT(40:0_40:0(2cp)) or AR(20:0_25:0)
         return block_core_smiles(inpt)
@@ -295,22 +294,21 @@ def ipl_automatic_bonds(
         for atom in mols[i].GetAtoms() if atom.GetSymbol() in CHAIN_PLACEHOLDERS
     ]
 
-    chain_names: list[str] = [name for name, group in zip(names, groups) if group == 'chain']
-    if split_chain and len(chain_names) == 1 and len(targets) >= 2:
+    chains: list[Chain] = [Chain.parse(name) for name, group in zip(names, groups) if group == 'chain']
+    if split_chain and len(chains) == 1 and len(targets) >= 2:
         # sum composition, split over all attachment points
-        logger.info(f'splitting chain: {chain_names[0]}')
-        chain_names = split_sum_composition(chain_names[0], len(targets))
-        logger.info(f'new chains: {chain_names}')
-    chains: list[tuple[int, int, str]] = [parse_chain(name) for name in chain_names]
+        logger.info(f'splitting chain: {chains[0]}')
+        chains = chains[0].split(len(targets))
+        logger.info(f'new chains: {list(map(str, chains))}')
     assert len(chains) <= len(targets), \
         f'{"-".join(piece_names)} can take at most {len(targets)} chain(s), got {len(chains)}'
     # some pieces contain parts of the chain (e.g. the carbonyl carbon), the chain lengths include those
     corrections: list[tuple[int, int]] = [implicit_chain(mols[i], idx) for i, idx, _ in targets]
     # chains with modifications are given at their positions and are not sorted
     if sort_chains and (len(chains) == 2) and (targets[0][0] == targets[1][0] == core_piece) \
-            and not any(modifications for _, _, modifications in chains):
+            and not any(chain.is_modified for chain in chains):
         # longest chain first, combined with the bigger correction
-        if chains[1][0] > chains[0][0]:
+        if chains[1].carbons > chains[0].carbons:
             chains.reverse()
         if corrections[1][0] > corrections[0][0]:
             targets[:2], corrections[:2] = targets[1::-1], corrections[1::-1]
@@ -331,18 +329,17 @@ def ipl_automatic_bonds(
 
     # chains
     for k, ((i, idx, _), (n_core_c, n_core_db)) in enumerate(zip(targets, corrections)):
-        if k >= len(chains) or chains[k][:2] == (0, 0):
+        if k >= len(chains) or chains[k].is_empty:
             # no chain: carbons of the chain in the piece are removed later
             atom = mols[i].GetAtomWithIdx(idx)
             atom.SetIntProp(EMPTY_CHAIN_PROP, n_core_c)
             atom.SetBoolProp(EMPTY_CHAIN_STRICT_PROP, k < len(chains))
             continue
-        length, double_bonds, modifications = chains[k]
-        lc, dbc = length - n_core_c, double_bonds - n_core_db
-        assert lc >= 0, \
-            f'chain C{length}:{double_bonds} is shorter than the {n_core_c} carbon atom(s) included in {piece_names[i]}'
-        assert dbc >= 0, f'chain C{length}:{double_bonds} has less double bonds than included in {piece_names[i]}'
-        mols.append(mol_from_str(chain_smiles(lc, dbc, hydroxy_indices(modifications, lc, dbc, n_core_c))))
+        chain = chains[k]
+        assert chain.carbons >= n_core_c, \
+            f'chain {chain} is shorter than the {n_core_c} carbon atom(s) included in {piece_names[i]}'
+        assert chain.double_bonds >= n_core_db, f'chain {chain} has less double bonds than included in {piece_names[i]}'
+        mols.append(mol_from_str(chain.smiles(n_core_c, n_core_db)))
         chain_placeholder = next(a.GetIdx() for a in mols[-1].GetAtoms() if a.GetSymbol() == CHAIN_PLACEHOLDER)
         bond_pairs.append((_global(len(mols) - 1, chain_placeholder), _global(i, idx)))
 
