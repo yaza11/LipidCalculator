@@ -8,6 +8,8 @@ import json
 
 import pandas as pd
 
+from LipidCalculator.compound_groups.intact_polar_lipids.scaffolds import CoreVariant
+
 
 def smiles_to_formula(smiles):
     """Molecular formula of a SMILES, None if it cannot be parsed"""
@@ -81,11 +83,16 @@ with open(path_file_blocks, 'r', encoding='utf-8') as f:
 
 ABBREVIATIONS: list[str] = []
 GROUPS: list[str] = []
+# cores given as variants of a backbone (see scaffolds.py), their SMILES is built from it
+CORE_VARIANTS: dict[str, CoreVariant] = {}
 _entries = []
 for name_type, members in IPL_PIECES.items():
     if name_type == 'group':
         continue
     for struct in members:
+        if 'backbone' in struct:
+            CORE_VARIANTS[struct['abbreviation']] = CoreVariant.from_json(struct['backbone'], struct['sites'])
+            struct['SMILES'] = CORE_VARIANTS[struct['abbreviation']].smiles()
         ABBREVIATIONS.append(struct['abbreviation'])
         GROUPS.append(name_type)
         _entries.append(struct | dict(group=name_type))
@@ -131,6 +138,20 @@ def get_smiles(name: str) -> str:
     """SMILES (with placeholders) of the piece with the abbreviation"""
     e = get_entry_by_abbreviation(name)
     return e.SMILES.values[0]
+
+
+def cores_of(backbone: str) -> list[str]:
+    """Cores that are variants of the backbone (scaffolds.BACKBONES), e.g. 'glycerol' --> ['DAG', 'DEG', 'AEG']"""
+    return [core for core, variant in CORE_VARIANTS.items() if variant.backbone == backbone]
+
+
+def find_core(backbone: str, **sites: str) -> str:
+    """Core with the variants of the sites, e.g. find_core('glycerol', sn1='alkyl', sn2='acyl') --> 'AEG'"""
+    wanted = CoreVariant.from_json(backbone, sites)
+    found = [core for core, variant in CORE_VARIANTS.items() if variant == wanted]
+    if not found:
+        raise KeyError(f'no core in package.json is {backbone} with {sites}')
+    return found[0]
 
 
 def pieces_of(groups: tuple[str, ...]) -> dict[str, str]:

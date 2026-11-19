@@ -16,6 +16,9 @@ For all entries: the first name is the one that is written, all names are read.
 """
 from dataclasses import dataclass
 
+from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import cores_of
+from LipidCalculator.compound_groups.intact_polar_lipids.scaffolds import BACKBONES as SCAFFOLDS
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # head groups
@@ -76,11 +79,9 @@ CORES: tuple[CoreNames, ...] = (
 # ---------------------------------------------------------------------------------------------------------------------
 # lipid classes: head groups on a backbone
 # ---------------------------------------------------------------------------------------------------------------------
-# backbones and the cores (package.json) that provide them
-BACKBONES: dict[str, tuple[str, ...]] = {
-    'glycerol': ('DAG', 'AEG', 'DEG'),  # diacyl, alkyl-acyl, dialkyl (and archaeol, AR)
-    'sphingoid': ('CER', 'DHCER', 'PCER'),  # sphingosine, sphinganine, phytosphingosine (with N-acyl chain)
-}
+# backbones (scaffolds.py) and the cores (package.json) that are variants of them, e.g. glycerol: DAG, AEG, DEG (archaeol,
+# AR, is a glycerol core too, but built from isoprenoid chains), sphingoid: CER, DHCER, PCER
+BACKBONES: dict[str, tuple[str, ...]] = {backbone: tuple(cores_of(backbone)) for backbone in SCAFFOLDS}
 
 
 @dataclass(frozen=True)

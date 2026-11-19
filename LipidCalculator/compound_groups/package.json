@@ -582,7 +582,8 @@
     {
       "abbreviation": "DAG",
       "name": "diacylglycerol Core lipid",
-      "SMILES": "[Fr]OCC(COC([Cs])=O)OC([Rb])=O",
+      "backbone": "glycerol",
+      "sites": {"sn1": "acyl", "sn2": "acyl"},
       "notes": "head group forms bond with O atom, Fr is used to mark rest, Cs for the chain",
       "doi": "https://doi.org/10.1016/j.soilbio.2020.108045",
       "tags": [
@@ -594,24 +595,28 @@
     {
       "abbreviation": "DEG",
       "name": "Dietherglycerophospholipid",
-      "SMILES": "[Fr]OCC(COC[Cs])OC[Rb]",
+      "backbone": "glycerol",
+      "sites": {"sn1": "alkyl", "sn2": "alkyl"},
       "notes": "Fr is used to mark rest, Cs chain "
     },
     {
       "abbreviation": "CER",
       "name": "Ceramide",
-      "SMILES": "[Fr]OCC(C(O[Fr])/C=C/[Rb])N([H])C(=O)[Cs]"
+      "backbone": "sphingoid",
+      "sites": {"base": "sphingosine", "N": "acyl"}
     },
     {
       "abbreviation": "DHCER",
       "name": "Dihydroceramide (sphinganine based)",
-      "SMILES": "[Fr]OCC(C(O[Fr])CC[Rb])N([H])C(=O)[Cs]",
+      "backbone": "sphingoid",
+      "sites": {"base": "sphinganine", "N": "acyl"},
       "notes": "like CER without the 4E double bond of sphingosine, verified with sphinganine based MS-DIAL entries"
     },
     {
       "abbreviation": "AEG",
       "name": "Acyl/ether glycerophospholipid",
-      "SMILES": "[Fr]OCC(COC[Cs])OC([Rb])=O"
+      "backbone": "glycerol",
+      "sites": {"sn1": "alkyl", "sn2": "acyl"}
     },
     {
       "abbreviation": "GDGT0",
@@ -1184,7 +1189,8 @@
     {
       "abbreviation": "PCER",
       "name": "Phytoceramide (4-hydroxysphinganine based)",
-      "SMILES": "[Fr]OCC(C(O)C(O)[Rb])N([H])C(=O)[Cs]",
+      "backbone": "sphingoid",
+      "sites": {"base": "phytosphingosine", "N": "acyl"},
       "notes": "sphingoid bases with 3 O (t); MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {

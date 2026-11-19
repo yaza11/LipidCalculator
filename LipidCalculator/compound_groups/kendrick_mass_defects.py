@@ -31,7 +31,7 @@ from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import T
 from LipidCalculator.compound_groups.intact_polar_lipids.chains import Chain, max_double_bonds
 from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import ipl_automatic_bonds
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES, CORE_GROUPS, \
-    HEAD_GROUPS, chain_targets, n_head_attachments, pieces_of
+    HEAD_GROUPS, chain_targets, cores_of, n_head_attachments, pieces_of
 from LipidCalculator.nomenclature import Lipid
 from LipidCalculator.nomenclature.names import parse_name
 
@@ -157,8 +157,8 @@ def archlips_classes(increments: dict[str, CompoundDict]) -> pd.DataFrame:
 # lipid families of the cores for the overview plot (in plotting order)
 TETRAETHER_CORE = re.compile('|'.join([*TETRAETHER_FAMILIES, 'BPD']))
 CORE_FAMILIES: dict[str, set[str]] = {
-    'glycerolipids': {'DAG', 'DEG', 'AEG', 'DGTS', 'BL'},
-    'sphingolipids': {'CER', 'DHCER', 'PCER', 'SL'},
+    'glycerolipids': {*cores_of('glycerol'), 'DGTS', 'BL'},
+    'sphingolipids': {*cores_of('sphingoid'), 'SL'},
     'sterol lipids': {'CE'},  # and all SE and ST cores
     'archaeal diethers': {'AR', 'BPG', 'PGPGP'},  # and all *-PA cores
     'tetraethers': set(),  # matched by TETRAETHER_CORE

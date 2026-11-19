@@ -79,7 +79,8 @@ from LipidCalculator.compound_groups.lmsd import FIELDS, LMSD
 from LipidCalculator.nomenclature import Lipid, all_names
 from LipidCalculator.nomenclature.archlips import TETRAETHER_PIECE
 from LipidCalculator.nomenclature.canonical import core_equivalent, head_aliases
-from LipidCalculator.nomenclature.lipidmaps import SPHINGO_CORES, split_sphingoid_sum
+from LipidCalculator.nomenclature.lipidmaps import SPHINGO_CORES, sphingoid_base, sphingoid_base_double_bonds, \
+    sphingoid_core, split_sphingoid_sum
 from LipidCalculator.nomenclature.shorthand import normalize as normalize_shorthand
 from LipidCalculator.nomenclature.vocabulary import BACKBONES
 
@@ -143,9 +144,11 @@ def _chain_lipids(heads: tuple[str, ...], core: str, targets: list[tuple[int, in
         if core in SPHINGO_CORES and n_chains == 2:
             # sphingoid base and N-acyl chain like LIPID MAPS names (e.g. Cer 18:1;O2/16:0)
             (c_sph, db_sph), (c_acyl, db_acyl) = split_sphingoid_sum(carbons, double_bonds)
-            if core == 'DHCER':
-                # sphinganine has no double bond (LIPID MAPS names with 18:1 are parsed as CER)
-                db_sph, db_acyl = 0, double_bonds
+            if sphingoid_core(sphingoid_base(core).n_oxygens, db_sph, '') != core:
+                # the name would be read as another sphingoid base (e.g. 18:1;O2 is sphingosine, not sphinganine), so
+                # the sphingoid base keeps the double bonds of the core and the others go to the N-acyl chain
+                db_sph = sphingoid_base_double_bonds(core)
+                db_acyl = double_bonds - db_sph
                 if db_acyl > max(c_acyl - 2, 0):
                     continue
             chains = (Chain(c_sph, db_sph), Chain(c_acyl, db_acyl, hydroxy=hydroxy))
