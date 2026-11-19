@@ -8,7 +8,8 @@ communication are standardized (standard_name):
 Conventions (see the modules for their rules):
 - trivial: literature names, e.g. Archaeol, Crenarchaeol, Phytane (trivial.py)
 - archlips: e.g. 2Gly-GDGT-0, GDGT-2a, PG-Archaeol(20:0_20:0) (archlips.py)
-- lipidmaps: LIPID MAPS shorthand and MS-DIAL names, e.g. PC 16:0_18:1, PC 34:1, Cer 18:1;O2/16:0 (lipidmaps.py)
+- lipidmaps: LIPID MAPS shorthand and MS-DIAL names, e.g. PC 16:0_18:1, PC 34:1, Cer 18:1;O2/16:0 (lipidmaps.py),
+  other dialects (SwissLipids, HMDB, older LIPID MAPS names like PC(16:0/18:1(9Z))) through Goslin (shorthand.py)
 - blocks: building blocks joined to a name, e.g. PC-DAG 16:0/18:1, 2G-(PG-)GDGT0, PE-AR(20:0_25:1) (blocks.py)
 - pieces: building blocks separated by spaces, as for ipl_automatic_bonds, e.g. PE DAG C16:0 C18:1 (pieces.py)
 """
@@ -30,7 +31,9 @@ STANDARD_ORDER: list[str] = ['archlips', 'lipidmaps', 'trivial', 'blocks']
 
 
 def parse_name(name: str, convention: str | None = None) -> Lipid:
-    """Building blocks of a lipid name, conventions are tried in the order of CONVENTIONS if not given"""
+    """Building blocks of a lipid name, conventions are tried in the order of CONVENTIONS if not given. Names that no
+    convention covers are normalized with Goslin (other dialects, e.g. PC(16:0/18:1(9Z)), Cer(d18:1/16:0), see
+    shorthand.py) and parsed again, double bond positions and geometry are dropped (not defined by the pieces)."""
     if convention is not None:
         return CONVENTIONS[convention][0](name)
     errors = []
@@ -39,6 +42,14 @@ def parse_name(name: str, convention: str | None = None) -> Lipid:
             return parse(name)
         except NotSupported as e:
             errors.append(f'{key}: {e}')
+    from LipidCalculator.nomenclature.shorthand import normalize
+    normalized = normalize(name, 'sn_position')
+    if normalized is not None and normalized != name:
+        for key, (parse, _) in CONVENTIONS.items():
+            try:
+                return parse(normalized)
+            except NotSupported as e:
+                errors.append(f'{key} ({normalized}): {e}')
     raise NotSupported(f'could not parse "{name}" ({"; ".join(errors)})')
 
 

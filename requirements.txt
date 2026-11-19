@@ -10,3 +10,4 @@ SQLAlchemy~=2.0.44
 tqdm~=4.67.1
 requests~=2.32.5
 duckdb~=2.0.0
+pygoslin~=2.2.5

@@ -8,7 +8,7 @@ setup(
     author_email='yannick.zander@gmail.com',
     description='Toolbox for dealing with Intact polar lipids (IPLs)',
     install_requires=['numpy', 'matplotlib', 'pandas', 'sympy', 'rdkit',
-                      'requests', 'tqdm', 'IsoSpecPy', 'scipy',
+                      'requests', 'tqdm', 'IsoSpecPy', 'scipy', 'pygoslin'
                       # 'msIO'  # take out requirement for now
                       ],
     packages=find_packages(),
