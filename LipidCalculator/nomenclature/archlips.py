@@ -78,7 +78,7 @@ def heads_of(head: str) -> list[str]:
 def tetraether_core(name: str) -> dict:
     """Core piece and modifications (keyword arguments of Lipid) for a tetraether name: the ArchLips structure if the
     library has it (exact isomer), otherwise the unmodified core with double bonds, methyl and hydroxyl groups added
-    by rules (see isoprenoid_chains.py), its isomer label is kept, e.g.
+    by rules (see isoprenoid_blocks.add_core_modifications), its isomer label is kept, e.g.
     Di-uns-GDGT-2a --> dict(core='GDGT-2a', core_double_bonds=2), OH-GDGT-9 --> NotSupported,
     GDGT-Cren' --> dict(core="GDGT5'") (antiparallel regioisomer of crenarchaeol, not in ArchLips)"""
     if name.endswith("'"):
@@ -163,9 +163,10 @@ def _species_tetraether_name(lipid: Lipid) -> str | None:
         family, chains = parse_block_core(core)
         if family not in TETRAETHER_FAMILIES:
             return None
-        n_cp, n_ch = sum(c.n_cyclopentanes for c in chains), sum(c.n_cyclohexanes for c in chains)
-        n_hydroxy += sum(c.n_hydroxy for c in chains)
+        n_cp, n_ch = sum(c.total_cyclopentanes for c in chains), sum(c.total_cyclohexanes for c in chains)
+        n_hydroxy += sum(c.total_hydroxy for c in chains)
         n_double_bonds += sum(c.n_double_bonds for c in chains)
+        n_methyls += sum(len(c.methyls) for c in chains)
         if n_ch and (n_ch, n_cp) != (1, 4):
             return None
         rings = 'Cren' if n_ch else str(n_cp)
@@ -198,10 +199,8 @@ def tetraether_name(lipid: Lipid) -> str | None:
 @lru_cache(maxsize=None)
 def _default_isoprenoid_chains(core: str) -> str:
     """Isoprenoid chains of a quinone piece in isoprene units, e.g. '3:0'"""
-    from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import get_struct
-    from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_chains import describe_isoprenoid_chains
-    from LipidCalculator.rdkit.util import mol_from_str
-    return describe_isoprenoid_chains(mol_from_str(get_struct(core)), in_units=True)
+    from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import default_isoprenoid_chains
+    return default_isoprenoid_chains(core)
 
 
 def _archaeol_chains(lipid: Lipid) -> str | None:
@@ -210,9 +209,10 @@ def _archaeol_chains(lipid: Lipid) -> str | None:
         tokens = (lipid.core_chains or ARCHAEOL_CHAINS).split('_')
     elif is_block_core(lipid.core):
         core_type, chains = parse_block_core(lipid.core)
-        if core_type != 'AR' or any(c.n_cyclopentanes or c.n_cyclohexanes or c.n_hydroxy > 1 for c in chains):
+        if core_type != 'AR' or any(c.total_cyclopentanes or c.total_cyclohexanes or c.total_hydroxy > 1 or c.methyls
+                                    for c in chains):
             return None
-        tokens = [f'{c.n_carbons}:{c.n_double_bonds}' + ('(OH)' if c.n_hydroxy else '') for c in chains]
+        tokens = [f'{c.n_carbons}:{c.n_double_bonds}' + ('(OH)' if c.total_hydroxy else '') for c in chains]
     else:
         return None
     if lipid.core_methyls:

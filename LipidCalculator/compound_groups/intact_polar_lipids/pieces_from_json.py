@@ -8,6 +8,10 @@ import json
 
 import pandas as pd
 
+from dataclasses import dataclass
+
+from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import block_core_smiles, \
+    parse_isoprenoid_chains, attach_isoprenoid_chains
 from LipidCalculator.compound_groups.intact_polar_lipids.scaffolds import CoreVariant
 
 
@@ -85,6 +89,32 @@ ABBREVIATIONS: list[str] = []
 GROUPS: list[str] = []
 # cores given as variants of a backbone (see scaffolds.py), their SMILES is built from it
 CORE_VARIANTS: dict[str, CoreVariant] = {}
+# cores built from isoprene units: abbreviation -> spec of isoprenoid_blocks
+BLOCK_SPECS: dict[str, str] = {}
+
+
+@dataclass(frozen=True)
+class IsoprenoidTemplate:
+    """A piece with isoprenoid chains (quinones, dimeric archaeols): SMILES with the sites [*:k] of the chains, the
+    default chains (notation of ArchLips, in isoprene units for quinones) and the carbons missing at the head of the
+    chains (BDTQ is bonded at C3 of its chain)"""
+    template: str
+    isoprenoid_chains: str
+    in_units: bool = False
+    chain_head_removed: int = 0
+
+    def smiles(self, chains: str | None = None) -> str:
+        """SMILES with the chains (default chains if None), e.g. '7:7' for quinones"""
+        from dataclasses import replace
+        blocks = parse_isoprenoid_chains(chains or self.isoprenoid_chains, in_units=self.in_units)
+        if self.chain_head_removed:
+            blocks = [replace(b, n_carbons=b.n_carbons - self.chain_head_removed) if b.n_carbons else b
+                      for b in blocks]
+        return attach_isoprenoid_chains(self.template, blocks)
+
+
+# pieces with isoprenoid chains: abbreviation -> template
+ISOPRENOID_TEMPLATES: dict[str, IsoprenoidTemplate] = {}
 _entries = []
 for name_type, members in IPL_PIECES.items():
     if name_type == 'group':
@@ -93,6 +123,16 @@ for name_type, members in IPL_PIECES.items():
         if 'backbone' in struct:
             CORE_VARIANTS[struct['abbreviation']] = CoreVariant.from_json(struct['backbone'], struct['sites'])
             struct['SMILES'] = CORE_VARIANTS[struct['abbreviation']].smiles()
+        elif 'block' in struct:
+            # isoprenoid core built from isoprene units (isoprenoid_blocks.py)
+            BLOCK_SPECS[struct['abbreviation']] = struct['block']
+            struct['SMILES'] = block_core_smiles(struct['block'])
+        elif 'template' in struct:
+            # piece with isoprenoid chains built from isoprene units
+            ISOPRENOID_TEMPLATES[struct['abbreviation']] = IsoprenoidTemplate(
+                struct['template'], struct['isoprenoid_chains'], struct.get('chain_notation') == 'isoprene units',
+                struct.get('chain_head_removed', 0))
+            struct['SMILES'] = ISOPRENOID_TEMPLATES[struct['abbreviation']].smiles()
         ABBREVIATIONS.append(struct['abbreviation'])
         GROUPS.append(name_type)
         _entries.append(struct | dict(group=name_type))

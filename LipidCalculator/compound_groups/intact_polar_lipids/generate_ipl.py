@@ -24,8 +24,8 @@ CONVENTIONS for IPL naming
 - C atoms (and C=C double bonds) of a chain that are contained in the piece (e.g. the carbonyl carbon of acyl chains,
   C1-C5 of sphingosine) count to the chain length (lipid shorthand notation)
 - cores without Cs/ Rb placeholders (e.g. AR, GDGTs) can not be connected to chains, their isoprenoid chains are
-  modified by core_chains, core_double_bonds, core_hydroxy and core_methyls of ipl_automatic_bonds instead
-  (see isoprenoid_chains.py)
+  given by core_chains, core_double_bonds, core_hydroxy and core_methyls of ipl_automatic_bonds instead, which are
+  placed when the core is built from isoprene units (see isoprenoid_blocks.py)
 """
 import logging
 from typing import Iterable
@@ -37,11 +37,12 @@ from rdkit.Chem.rdchem import Mol, Atom
 from LipidCalculator.compound_groups.intact_polar_lipids.chains import CHAIN_PLACEHOLDER, Chain, is_chain
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import PLACEHOLDER_ELEMENTS, \
     HEAD_PLACEHOLDER, get_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, HEAD_GROUPS, CORE_GROUPS, \
-    CHAINS_IN_ISOPRENE_UNITS, CHAIN_PLACEHOLDERS, implicit_chain
-from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_chains import modify_isoprenoid_chains, \
-    clear_chain_marks, add_tetraether_double_bonds, add_isoprenoid_hydroxy, add_isoprenoid_methyls
-from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import is_block_core, block_core_smiles
-from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import is_archlips_core, archlips_core_smiles
+    CHAIN_PLACEHOLDERS, BLOCK_SPECS, ISOPRENOID_TEMPLATES, implicit_chain
+from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import is_block_core, block_core_smiles, \
+    add_core_modifications, format_block_core, format_isoprenoid_chains, parse_block_spec, parse_isoprenoid_chains, \
+    CORE_TYPES
+from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import is_archlips_core, archlips_core_smiles, \
+    archlips_core_specs
 
 from LipidCalculator.rdkit.util import add_indices, mol_from_str, get_combined
 
@@ -191,6 +192,70 @@ def get_struct(inpt: str | tuple[int, int]) -> str:
     raise KeyError(f'structure with name {inpt} not found')
 
 
+def isoprenoid_spec(name: str) -> str | None:
+    """Spec of isoprenoid_blocks of a core: the name itself (e.g. GDGT(40:0_40:0(2cp))), a preset of package.json (e.g.
+    GDGT0) or an ArchLips core (e.g. GDGT-2a); None for other cores"""
+    if is_block_core(name):
+        return name
+    if name in BLOCK_SPECS:
+        return BLOCK_SPECS[name]
+    spec = archlips_core_specs().get(name)
+    return spec if spec is not None and is_block_core(spec) else None
+
+
+def isoprenoid_core_smiles(core: str, core_chains: str | None = None, double_bonds: int = 0, hydroxy: int = 0,
+                           methyls: int = 0) -> str | None:
+    """SMILES of a core with its isoprenoid chains (core_chains, e.g. '20:1_25:0(OH)' for archaeols, in isoprene units
+    for quinones, e.g. '7:7') and the modifications of the whole core (isoprenoid_blocks.add_core_modifications), None
+    if neither is given; raises ValueError for cores that cannot take them"""
+    if not (core_chains or double_bonds or hydroxy or methyls):
+        return None
+    if core in ISOPRENOID_TEMPLATES:
+        if double_bonds or hydroxy or methyls:
+            raise ValueError(f'{core} takes modifications only in its chains (core_chains)')
+        return ISOPRENOID_TEMPLATES[core].smiles(core_chains)
+    spec = isoprenoid_spec(core)
+    if spec is None:
+        raise ValueError(f'{core} is not built from isoprene units, its chains cannot be modified')
+    if core_chains:
+        core_type, chains, options = parse_block_spec(spec)
+        new = parse_isoprenoid_chains(core_chains)
+        if len(new) != len(chains):
+            raise ValueError(f'{core} has {len(chains)} isoprenoid chain(s), got {len(new)} ({core_chains})')
+        spec = format_block_core(core_type, new, options)
+    return block_core_smiles(add_core_modifications(spec, double_bonds=double_bonds, hydroxy=hydroxy, methyls=methyls))
+
+
+def default_isoprenoid_chains(core: str) -> str:
+    """Isoprenoid chains of a core that core_chains replaces (notation of ArchLips, in isoprene units for quinones),
+    e.g. '20:0_20:0' for AR, '3:0' for MK, empty for cores without them (tetraethers are modified by core_double_bonds,
+    core_hydroxy and core_methyls instead)"""
+    if core in ISOPRENOID_TEMPLATES:
+        return ISOPRENOID_TEMPLATES[core].isoprenoid_chains
+    spec = isoprenoid_spec(core)
+    if spec is None:
+        return ''
+    core_type, chains, _ = parse_block_spec(spec)
+    if any(layout.kind != 'single' for layout in CORE_TYPES[core_type].chains):
+        return ''
+    return format_isoprenoid_chains(chains)
+
+
+def max_core_modifications(core: str, kind: str) -> int:
+    """How many modifications of the whole core of a kind ('double_bonds', 'hydroxy', 'methyls') fit into the core
+    (see isoprenoid_blocks.add_core_modifications), 0 for cores not built from isoprene units"""
+    spec = isoprenoid_spec(core)
+    if spec is None:
+        return 0
+    n = 0
+    while True:
+        try:
+            add_core_modifications(spec, **{kind: n + 1})
+        except ValueError:
+            return n
+        n += 1
+
+
 def piece_group(name: str) -> str | None:
     """'chain', the group of package.json (HEAD_GROUPS, CORE_GROUPS), 'core lipids' for isoprenoid and ArchLips cores,
     None if unknown"""
@@ -265,7 +330,7 @@ def ipl_automatic_bonds(
     core_double_bonds: number of double bonds in the biphytanyl chains of tetraethers
     core_hydroxy: number of hydroxyl groups at C3 of the ether-bound isoprenoid chains
     core_methyls: number of additional methyl groups at C13 of the biphytanyl chains
-    (see isoprenoid_chains.py for the core_* options)
+    (see isoprenoid_blocks.py for the core_* options)
 
     Atoms of the returned molecule carry the role (PIECE_ROLE_PROP: head1, head2, core, chain) and name
     (PIECE_NAME_PROP) of the piece they come from.
@@ -280,10 +345,15 @@ def ipl_automatic_bonds(
     assert sum(g in HEAD_GROUPS for g in groups) <= 2, \
         'automatic bonding only works with at most two functional or head group units'
 
+    # isoprenoid chains and the modifications of the whole core are given to the core when it is built
+    core_structure = isoprenoid_core_smiles(core, core_chains, core_double_bonds or 0, core_hydroxy or 0,
+                                            core_methyls or 0)
+
     # pieces (core and head groups) in the order of names, chains are added later
     piece_names: list[str] = [name for name, group in zip(names, groups) if group != 'chain']
     piece_groups: list[str] = [group for group in groups if group != 'chain']
-    mols: list[Mol] = [mol_from_str(get_struct(name)) for name in piece_names]
+    mols: list[Mol] = [mol_from_str(core_structure if name == core and core_structure else get_struct(name))
+                       for name in piece_names]
     core_piece: int = piece_names.index(core)
     head_pieces: list[int] = [i for i, g in enumerate(piece_groups) if g in HEAD_GROUPS]
 
@@ -363,16 +433,9 @@ def ipl_automatic_bonds(
     mol = remove_placeholder_atoms(mol)
     _assert_no_peroxide(mol, names)
 
-    if core_chains:
-        mol = modify_isoprenoid_chains(mol, core_chains, in_units=core in CHAINS_IN_ISOPRENE_UNITS)
-    if core_hydroxy:
-        mol = add_isoprenoid_hydroxy(mol, core_hydroxy)
-    if core_methyls:
-        mol = add_isoprenoid_methyls(mol, core_methyls)
-    if core_double_bonds:
-        mol = add_tetraether_double_bonds(mol, core_double_bonds)
-    # atom map numbers only mark the isoprenoid chains in the pieces
-    mol = clear_chain_marks(mol)
+    # atom map numbers only mark the attachment points in the pieces
+    for atom in mol.GetAtoms():
+        atom.SetAtomMapNum(0)
 
     logger.info(f'successfully build molecule with formula {rdMolDescriptors.CalcMolFormula(mol)}')
 
