@@ -28,7 +28,8 @@ from dataclasses import dataclass
 from rdkit import Chem
 from rdkit.Chem import Mol, RWMol
 
-ISOPRENE_CARBONS: int = 5
+from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import ISOPRENE_CARBONS
+
 # a chain must have at least this many carbons to be considered in the automatic detection
 MIN_CHAIN_CARBONS: int = 10
 MIN_TETRAETHER_HALF_CARBONS: int = 3

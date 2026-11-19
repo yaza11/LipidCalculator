@@ -23,8 +23,15 @@ def smiles_to_formula(smiles):
 
 
 PLACEHOLDER_ELEMENTS: list[str] = ['Fr', 'Cs', 'Rb']
-# placeholders at which chains are attached (Fr is used for head groups)
+# placeholder at which head groups are attached
+HEAD_PLACEHOLDER: str = 'Fr'
+# placeholders at which chains are attached
 CHAIN_PLACEHOLDERS: tuple[str, ...] = ('Cs', 'Rb')
+
+# groups of package.json whose members are head groups (at most two per molecule)
+HEAD_GROUPS: tuple[str, ...] = ('head groups', 'functional groups')
+# groups whose members can serve as the core of a molecule (exactly one per molecule)
+CORE_GROUPS: tuple[str, ...] = ('core lipids', 'quinones', 'carotenoids')
 
 
 def implicit_chain(mol, placeholder_idx: int) -> tuple[int, int]:
@@ -59,6 +66,13 @@ def chain_targets(smiles: str) -> list[tuple[int, int]]:
 
     mol = Chem.MolFromSmiles(smiles)
     return [implicit_chain(mol, a.GetIdx()) for a in mol.GetAtoms() if a.GetSymbol() in CHAIN_PLACEHOLDERS]
+
+
+def n_head_attachments(smiles: str) -> int:
+    """Attachment points for head groups (Fr placeholders) of the piece"""
+    from rdkit import Chem
+
+    return sum(a.GetSymbol() == HEAD_PLACEHOLDER for a in Chem.MolFromSmiles(smiles).GetAtoms())
 
 
 path_file_blocks = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'package.json')
@@ -99,8 +113,6 @@ def _implicit_chains() -> dict[tuple[str, str], tuple[int, int]]:
 # carbons of chains contained in the pieces for the chain placeholders, e.g. ('CER', 'Rb'): (5, 1)
 CORE_IMPLICIT_CHAIN: dict[tuple[str, str], tuple[int, int]] = _implicit_chains()
 
-# groups whose members can serve as the core of a molecule (exactly one per molecule)
-CORE_GROUPS: list[str] = ['core lipids', 'quinones', 'carotenoids']
 # cores for which isoprenoid chains are specified in isoprene units instead of carbon atoms (e.g. MK(7:7))
 CHAINS_IN_ISOPRENE_UNITS: set[str] = {
     e['abbreviation'] for e in _entries if e.get('chain_notation') == 'isoprene units'
@@ -119,6 +131,11 @@ def get_smiles(name: str) -> str:
     """SMILES (with placeholders) of the piece with the abbreviation"""
     e = get_entry_by_abbreviation(name)
     return e.SMILES.values[0]
+
+
+def pieces_of(groups: tuple[str, ...]) -> dict[str, str]:
+    """abbreviation -> SMILES of the pieces in the groups (e.g. HEAD_GROUPS), in the order of package.json"""
+    return {e['abbreviation']: e['SMILES'] for g in groups for e in IPL_PIECES[g]}
 
 
 if __name__ == '__main__':

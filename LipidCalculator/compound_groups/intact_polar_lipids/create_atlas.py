@@ -70,27 +70,30 @@ from typing import Iterator
 from rdkit import Chem, RDLogger
 from tqdm import tqdm
 
-from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES, CHAIN_PLACEHOLDERS, \
-    implicit_chain
-from LipidCalculator.compound_groups.kendrick_mass_defects import KENDRICK_FACTOR
+from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import TETRAETHER_FAMILIES
+from LipidCalculator.compound_groups.intact_polar_lipids.chains import format_chain, max_double_bonds, \
+    n_unspecified_hydroxy, parse_chain, spread
+from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES, HEAD_GROUPS, \
+    CORE_GROUPS, chain_targets, n_head_attachments, pieces_of, get_smiles
+from LipidCalculator.compound_groups.kendrick_mass_defects import kendrick_mass, kendrick_mass_defect, nominal_mass
 from LipidCalculator.compound_groups.lmsd import FIELDS, LMSD
 from LipidCalculator.nomenclature import Lipid, all_names
 from LipidCalculator.nomenclature.archlips import TETRAETHER_PIECE
 from LipidCalculator.nomenclature.canonical import core_equivalent, head_aliases
 from LipidCalculator.nomenclature.lipidmaps import SPHINGO_CORES, split_sphingoid_sum
 from LipidCalculator.nomenclature.shorthand import normalize as normalize_shorthand
+from LipidCalculator.nomenclature.vocabulary import BACKBONES
 
 logger = logging.getLogger(__name__)
 
-# used for lookups: spectral library (msIO database) with ArchLips, MP1, MS-DIAL and MSMS-Public entries
-REFERENCE_LIBRARY: str = r"C:\Users\Yannick Zander\Downloads\library_arch_mp1_msdial_jul.sqlite"
-# LIPID MAPS Structure Database (SDF download), see compound_groups/lmsd.py
-LMSD_PATH: str = r"C:\Users\Yannick Zander\Downloads\LMSD_sdf\LMSD_sdf\LMSD.sdf"
+# used for lookups: spectral library (msIO database) with ArchLips, MP1, MS-DIAL and MSMS-Public entries, and the
+# LIPID MAPS Structure Database (SDF download, see compound_groups/lmsd.py); the environment variables (also used by
+# the tests in LipidCalculator/testing) take precedence over the defaults
+REFERENCE_LIBRARY: str = os.environ.get(
+    'LIPIDCALCULATOR_TEST_DB', r"C:\Users\Yannick Zander\Downloads\library_arch_mp1_msdial_jul.sqlite")
+LMSD_PATH: str = os.environ.get('LIPIDCALCULATOR_LMSD', r"C:\Users\Yannick Zander\Downloads\LMSD_sdf\LMSD_sdf\LMSD.sdf")
 
-GROUPS_HEADS: tuple[str, ...] = ('head groups', 'functional groups')
-GROUPS_CORES: tuple[str, ...] = ('core lipids', 'quinones', 'carotenoids')
 NAME_CONVENTIONS: tuple[str, ...] = ('standard', 'pieces', 'blocks', 'archlips', 'lipidmaps', 'trivial')
-TETRAETHER_FAMILIES: str = 'gdgt|bdgt|pdgt|gdd|bdd|pdd|gtgt|gmgt'
 
 
 @dataclass(frozen=True)
@@ -122,27 +125,12 @@ class AtlasSettings:
 # ---------------------------------------------------------------------------------------------------------------------
 # combinations
 # ---------------------------------------------------------------------------------------------------------------------
-def _chain_targets(smiles: str) -> list[tuple[int, int]]:
-    """Carbons and double bonds of the chain contained in the piece for each chain attachment point"""
-    mol = Chem.MolFromSmiles(smiles)
-    return [implicit_chain(mol, a.GetIdx()) for a in mol.GetAtoms() if a.GetSymbol() in CHAIN_PLACEHOLDERS]
-
-
-def _n_attachments(smiles: str) -> int:
-    """Attachment points for head groups"""
-    return sum(a.GetSymbol() == 'Fr' for a in Chem.MolFromSmiles(smiles).GetAtoms())
-
-
-def _sum_chain(carbons: int, double_bonds: int, hydroxy: int) -> str:
-    return f'C{carbons}:{double_bonds}' + {0: '', 1: ';O'}.get(hydroxy, f';{hydroxy}O')
-
-
 def _sum_compositions(n_chains: int, settings: AtlasSettings, min_double_bonds: int = 0
                       ) -> Iterator[tuple[int, int, int]]:
     """carbons, double bonds and hydroxyl groups of all chains together, at least the double bonds of the pieces"""
     c_min, c_max = settings.chain_carbons
     for carbons in range(n_chains * c_min, n_chains * c_max + 1):
-        max_db = min(n_chains * settings.max_chain_double_bonds, (carbons - 4 * n_chains) // 3)
+        max_db = min(n_chains * settings.max_chain_double_bonds, max_double_bonds(carbons, n_chains))
         for double_bonds in range(min_double_bonds, max_db + 1):
             for hydroxy in settings.chain_hydroxy:
                 yield carbons, double_bonds, hydroxy
@@ -161,9 +149,9 @@ def _chain_lipids(heads: tuple[str, ...], core: str, targets: list[tuple[int, in
                 db_sph, db_acyl = 0, double_bonds
                 if db_acyl > max(c_acyl - 2, 0):
                     continue
-            chains = (_sum_chain(c_sph, db_sph, 0), _sum_chain(c_acyl, db_acyl, hydroxy))
+            chains = (format_chain(c_sph, db_sph, 0), format_chain(c_acyl, db_acyl, hydroxy))
         else:
-            chains = (_sum_chain(carbons, double_bonds, hydroxy),)
+            chains = (format_chain(carbons, double_bonds, hydroxy),)
         yield Lipid(heads, core, chains)
 
 
@@ -199,22 +187,22 @@ def _is_symmetric(core: str) -> bool:
 def iter_lipids(settings: AtlasSettings = AtlasSettings()) -> Iterator[tuple[str, Lipid]]:
     """(category, lipid) of all combinations"""
     heads: list[str] = list(settings.heads) if settings.heads is not None else \
-        [e['abbreviation'] for g in GROUPS_HEADS for e in IPL_PIECES[g]]
+        list(pieces_of(HEAD_GROUPS))
     heads = [h for h in heads if h not in head_aliases()]
-    head_smiles: dict[str, str] = {e['abbreviation']: e['SMILES'] for g in GROUPS_HEADS for e in IPL_PIECES[g]}
-    head_targets: dict[str, list[tuple[int, int]]] = {h: _chain_targets(head_smiles[h]) for h in heads}
+    head_smiles: dict[str, str] = pieces_of(HEAD_GROUPS)
+    head_targets: dict[str, list[tuple[int, int]]] = {h: chain_targets(head_smiles[h]) for h in heads}
     # head groups with chains (Acyl, AHex, ...) only on cores with chains, otherwise their chain would stay empty
     heads_without_chains = [h for h in heads if not head_targets[h]]
     second_heads = [head_aliases().get(h, h) for h in settings.tetraether_second_heads if h in head_smiles]
-    second_heads = [h for h in dict.fromkeys(second_heads) if not _chain_targets(head_smiles[h])]
+    second_heads = [h for h in dict.fromkeys(second_heads) if not chain_targets(head_smiles[h])]
 
-    for group in GROUPS_CORES:
+    for group in CORE_GROUPS:
         for entry in IPL_PIECES[group]:
             core, smiles = entry['abbreviation'], entry['SMILES']
             if core_equivalent(core):  # a head group on another core (e.g. DGTS = TMHS DAG)
                 continue
-            core_targets = _chain_targets(smiles)
-            n_attachments = _n_attachments(smiles)
+            core_targets = chain_targets(smiles)
+            n_attachments = n_head_attachments(smiles)
             usable = heads if core_targets else heads_without_chains
             head_options: list[tuple[str, ...]] = [()] + ([(h,) for h in usable] if n_attachments else [])
 
@@ -268,22 +256,14 @@ def _quiet() -> None:
 def _species_fallback(lipid: Lipid) -> Lipid:
     """Split a sum composition so that every chain contains at least the carbons and double bonds of its piece (the
     even split of ipl_automatic_bonds may put a double bond of the core into the wrong chain)"""
-    from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import _parse_chain, _spread
-    from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import get_smiles
-
-    targets = [t for piece in (lipid.core, *lipid.heads) for t in _chain_targets(get_smiles(piece))]
-    carbons, double_bonds, modifications = _parse_chain(lipid.chains[0])
-    n_oh = sum(int(m.group(1) or 1) for m in re.finditer(r';(\d*)O(?=;|$)', modifications))
+    targets = [t for piece in (lipid.core, *lipid.heads) for t in chain_targets(get_smiles(piece))]
+    carbons, double_bonds, modifications = parse_chain(lipid.chains[0])
+    n_oh = n_unspecified_hydroxy(modifications)
     n = len(targets)
     min_db = [db for _, db in targets]
-    dbs = [a + b for a, b in zip(min_db, _spread(double_bonds - sum(min_db), n))]
-    return Lipid(lipid.heads, lipid.core, tuple(_sum_chain(c, db, oh) for c, db, oh in
-                                                zip(_spread(carbons, n), dbs, _spread(n_oh, n))))
-
-
-def _nominal_mass(composition: Counter) -> int:
-    table = Chem.GetPeriodicTable()
-    return sum(table.GetMostCommonIsotope(el) * n for el, n in composition.items())
+    dbs = [a + b for a, b in zip(min_db, spread(double_bonds - sum(min_db), n))]
+    return Lipid(lipid.heads, lipid.core, tuple(format_chain(c, db, oh) for c, db, oh in
+                                                zip(spread(carbons, n), dbs, spread(n_oh, n))))
 
 
 def aromaticity_index(c: Counter, modified: bool = False) -> float:
@@ -312,7 +292,7 @@ def compound_row(category: str, lipid: Lipid) -> dict:
 
     comp = Counter(a.GetSymbol() for a in Chem.AddHs(mol).GetAtoms())
     mass = float(lipid.mass)
-    km = mass * KENDRICK_FACTOR
+    km = float(kendrick_mass(mass))
     inchi = Chem.MolToInchi(mol)
     row = {f'name_{k}': names.get(k) for k in NAME_CONVENTIONS}
     row.update(
@@ -334,8 +314,8 @@ def compound_row(category: str, lipid: Lipid) -> dict:
         AI=aromaticity_index(comp),
         AI_mod=aromaticity_index(comp, modified=True),
         KM=round(km, 6),
-        KMD=round(round(km) - km, 6),
-        KMD_nominal=round(_nominal_mass(comp) - km, 6),
+        KMD=round(float(kendrick_mass_defect(km)), 6),
+        KMD_nominal=round(nominal_mass(dict(comp)) - km, 6),
         smiles=Chem.MolToSmiles(mol),
         inchi=inchi,
         inchikey=Chem.InchiToInchiKey(inchi) if inchi else None,
@@ -361,7 +341,7 @@ def _build(job: tuple[str, Lipid]) -> tuple[bool, dict]:
 _CHAINS_IN_PARENTHESES = re.compile(r'^([^ ()]+)\((\d+:\d+(?:[/_]\d+:\d+)+)\)$')
 _DOUBLE_BOND_POSITIONS = re.compile(r'\((?:\d+[EZ]?,?)+\)')
 _SPECIES = re.compile(r'^(.+?) ?((?:\d+:\d+[/_])+\d+:\d+)$')
-_ISOMER = re.compile(rf'^(.*(?:{TETRAETHER_FAMILIES})-(?:\d|cren))[a-z]$')
+_ISOMER = re.compile(rf'^(.*(?:{"|".join(TETRAETHER_FAMILIES).lower()})-(?:\d|cren))[a-z]$')
 
 
 def normalize_name(name: str) -> str:
@@ -432,7 +412,7 @@ class ReferenceLibrary:
         with sqlite3.connect(f'file:{self.path}?mode=ro', uri=True) as con:
             n = con.execute('SELECT count(*) FROM compound_candidate').fetchone()[0]
             for fid, name, inchi, a_type, a_source, adduct, mz in tqdm(con.execute(query), total=n,
-                                                                      desc='reading reference library'):
+                                                                       desc='reading reference library'):
                 if inchi and inchi not in blocks:
                     key = Chem.InchiToInchiKey(inchi if inchi.startswith('InChI=') else 'InChI=' + inchi)
                     blocks[inchi] = key.split('-')[0] if key else None
@@ -589,11 +569,12 @@ def _join(values, sep: str = '; ') -> str | None:
 
 def _backbone(core: str, category: str) -> str:
     """Backbone of the core for the inference of LIPID MAPS classes: glycerol (DAG, DEG, AEG), sphingoid base (CER,
-    DHCER, PCER), tetraethers, otherwise the core itself"""
-    if core in ('DAG', 'DEG', 'AEG'):
-        return 'glycerol'
-    if core in SPHINGO_CORES:
-        return 'sphingoid base'
+    DHCER, PCER), see vocabulary.BACKBONES, tetraethers, otherwise the core itself"""
+    # return backbone type if core is one of the entries of that backbone or None
+    if backbone := next(
+            (b for b, cores in BACKBONES.items() if core in cores), None
+    ):
+        return backbone
     return 'tetraethers' if category == 'tetraethers' else core
 
 
@@ -609,7 +590,7 @@ TETRAETHER_CLASSES: dict[str, tuple[str, str, str | None]] = {
 @lru_cache(maxsize=None)
 def _head_type(head: str) -> str | None:
     """'phospho' (contains P), 'calditol', 'glycan' (sugar: ring with an O) or None"""
-    smiles = next(e['SMILES'] for g in GROUPS_HEADS for e in IPL_PIECES[g] if e['abbreviation'] == head)
+    smiles = pieces_of(HEAD_GROUPS)[head]
     mol = Chem.MolFromSmiles(smiles)
     if any(a.GetSymbol() == 'P' for a in mol.GetAtoms()):
         return 'phospho'
@@ -756,7 +737,7 @@ def create_atlas(path_db: str, settings: AtlasSettings = AtlasSettings(), librar
         n_compounds = con.execute('SELECT count(*) FROM compounds').fetchone()[0]
         n_failures = con.execute('SELECT count(*) FROM failures').fetchone()[0]
     print(f'atlas with {n_compounds} compounds ({n_failures} combinations not buildable) written to '
-                   f'{os.path.abspath(path_db)}')
+          f'{os.path.abspath(path_db)}')
 
 
 if __name__ == '__main__':

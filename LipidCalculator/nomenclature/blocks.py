@@ -5,14 +5,15 @@ used to build a molecule, but are not meant for communication (see names.standar
 """
 import re
 
-from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import is_archlips_core
+from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import UNSATURATION, is_archlips_core
 from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import is_block_core
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import (
     ABBREVIATIONS, ABBREVIATION_TO_GROUP, CORE_GROUPS
 )
 from LipidCalculator.nomenclature.lipid import Lipid, NotSupported
 
-UNSATURATION_PREFIXES: list[str] = ['', 'Mono', 'Di', 'Tri', 'Tetra', 'Penta', 'Hexa', 'Hepta', 'Octa']
+# index: number of double bonds, e.g. 2 --> 'Di'
+UNSATURATION_PREFIXES: list[str] = [''] + sorted(UNSATURATION, key=UNSATURATION.get)
 _CHAINS = re.compile(r'\d+:\d+(?:;[^/ ]+)*(?:/\d+:\d+(?:;[^/ ]+)*)*')
 
 

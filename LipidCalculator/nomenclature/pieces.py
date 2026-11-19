@@ -21,11 +21,11 @@ RULES
 import re
 from typing import Iterable
 
-from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import ABBREVIATIONS, ABBREVIATION_TO_GROUP
+from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import ABBREVIATIONS, ABBREVIATION_TO_GROUP, \
+    HEAD_GROUPS
 from LipidCalculator.nomenclature.blocks import _parse_core, ipl_name
 from LipidCalculator.nomenclature.lipid import Lipid, NotSupported
 
-HEAD_GROUPS: tuple[str, ...] = ('head groups', 'functional groups')
 _CHAIN = re.compile(r'C?\d+:\d+(?:;(?:\(\d+OH\)|\d*O))*')
 # abbreviations that contain spaces, longest first
 _MULTI_WORD: list[list[str]] = sorted((a.split() for a in ABBREVIATIONS if ' ' in a), key=len, reverse=True)

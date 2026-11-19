@@ -20,19 +20,19 @@ from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks impor
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import (
     ABBREVIATIONS, ABBREVIATION_TO_GROUP, CORE_GROUPS
 )
+from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.nomenclature.lipid import Lipid, NotSupported
 
-# ArchLips head group -> LipidCalculator abbreviation (all others are the same)
-HEAD_MAP: dict[str, str] = {'Gly': '1G', '2Gly': '2G', '3Gly': '3G', 'PA': 'P', 'BL': 'TMHS'}
-HEAD_MAP_REVERSE: dict[str, str] = {v: k for k, v in HEAD_MAP.items()}
-# other spellings that are only parsed
-HEAD_ALIASES: dict[str, str] = {'AC-2Gly': 'Ac-2Gly'}
-# cardiolipin analogues and other dimeric archaeols
-DIMERS: list[str] = ['S-TeGD-PA', 'TeGD-PA', 'S-TGD-PA', 'S-DGD-PA', 'S-MGD-PA', 'TGD-PA', 'DGD-PA', 'MGD-PA', 'BPG',
-                     'PGPGP']
-QUINONES: list[str] = ['MK', 'DMK', 'MMK', 'MTK', 'BDTQ', 'CQ', 'UQ', 'MP', 'SQ', 'PQ']
-# ArchLips quinone -> LipidCalculator abbreviation
-QUINONE_MAP: dict[str, str] = {'SQ': 'SQ-quinone'}
+# lookup tables of the names (see vocabulary.HEADS and vocabulary.CORES)
+# ArchLips head group (all spellings) -> LipidCalculator abbreviation (for the ones that differ)
+HEAD_MAP: dict[str, str] = vocabulary.archlips_heads()
+# LipidCalculator abbreviation -> ArchLips head group (for the ones that differ)
+HEAD_MAP_REVERSE: dict[str, str] = vocabulary.archlips_head_names()
+# cardiolipin analogues and other dimeric archaeols: ArchLips name -> abbreviation
+DIMERS: dict[str, str] = vocabulary.archlips_cores('dimer')
+# quinones: ArchLips name -> abbreviation
+QUINONES: dict[str, str] = vocabulary.archlips_cores('quinone')
+QUINONE_NAMES: dict[str, str] = {core: name for name, core in QUINONES.items()}
 UNSATURATION_PREFIX: dict[int, str] = {v: k for k, v in UNSATURATION.items()}
 TETRAETHER: str = (r'(?:(?:' + '|'.join(UNSATURATION) + r')-uns-)?(?:Homo-\d?Me-)?(?:\d?OH-)?'
                                                         r'(?:' + '|'.join(TETRAETHER_FAMILIES) + r')(?:-|$)')
@@ -60,7 +60,7 @@ def _modification_prefix(n_double_bonds: int, n_methyls: int, n_hydroxy: int) ->
 
 
 def head_abbreviation(head: str) -> str:
-    head = HEAD_ALIASES.get(head, HEAD_MAP.get(head, head))
+    head = HEAD_MAP.get(head, head)
     if head not in ABBREVIATIONS:
         raise NotSupported(f'head {head} missing')
     return head
@@ -115,9 +115,10 @@ def parse(name: str) -> Lipid:
         # modifications (OH, Me) are added to AR at the positions of the database
         return Lipid(tuple(heads_of(m['head'])), 'AR', core_chains=m['chains'], family='archaeol')
     if m := re.fullmatch(r'(?P<head>.*?)-?(?P<cls>' + '|'.join(map(re.escape, DIMERS)) + r')\((?P<chains>.*)\)', name):
-        return Lipid(tuple(heads_of(m['head'])), m['cls'], core_chains=m['chains'], family='dimeric archaeol')
+        return Lipid(tuple(heads_of(m['head'])), DIMERS[m['cls']], core_chains=m['chains'],
+                     family='dimeric archaeol')
     if m := re.fullmatch(r'(?P<cls>' + '|'.join(QUINONES) + r')\((?P<chains>\d+:\d+(?:\(OH\))?)\)', name):
-        return Lipid(core=QUINONE_MAP.get(m['cls'], m['cls']), core_chains=m['chains'], family='quinone')
+        return Lipid(core=QUINONES[m['cls']], core_chains=m['chains'], family='quinone')
     if m := TETRAETHER_NAME.match(name):
         heads = heads_of(m['head'])
         # isomers that are not in the core table (e.g. position of the head group in GDDs) keep their label
@@ -242,12 +243,11 @@ def name(lipid: Lipid) -> str | None:
     heads = format_heads(lipid.heads)
     if (chains := _archaeol_chains(lipid)) is not None:
         return f'{heads}Archaeol({chains})'
-    if lipid.core in DIMERS:
+    if lipid.core in DIMERS.values():
         if lipid.core_double_bonds or lipid.core_hydroxy or lipid.core_methyls:
             return None  # the modifications would be lost in the name
         return f'{heads}{lipid.core}({lipid.core_chains or "20:0_20:0_20:0_20:0"})'
-    quinone = {v: k for k, v in QUINONE_MAP.items()}.get(lipid.core, lipid.core)
-    if quinone in QUINONES:
+    if (quinone := QUINONE_NAMES.get(lipid.core)) is not None:
         if lipid.heads:
             return None
         return f'{quinone}({lipid.core_chains or _default_isoprenoid_chains(lipid.core)})'

@@ -16,10 +16,9 @@ import itertools
 from collections import Counter
 from functools import lru_cache
 
+from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import HEAD_GROUPS, CORE_GROUPS,     CHAIN_PLACEHOLDERS, PLACEHOLDER_ELEMENTS, pieces_of
 from LipidCalculator.nomenclature.lipid import NotSupported
 
-HEAD_GROUPS: tuple[str, ...] = ('head groups', 'functional groups')
-CORE_GROUPS: tuple[str, ...] = ('core lipids', 'quinones', 'carotenoids')
 # spelling used for head group aliases (ArchLips mostly writes Ac-, not AC-)
 PREFERRED_HEADS: set[str] = {'Ac'}
 # chains with which equivalent cores are compared (distinct lengths to find the order of the attachment points)
@@ -35,8 +34,7 @@ def _key(mol) -> str:
 @lru_cache(maxsize=None)
 def _pieces() -> dict[str, tuple[str, str]]:
     """abbreviation -> (group, SMILES) of package.json"""
-    from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES
-    return {e['abbreviation']: (g, e['SMILES']) for g in HEAD_GROUPS + CORE_GROUPS for e in IPL_PIECES[g]}
+    return {a: (g, smiles) for g in HEAD_GROUPS + CORE_GROUPS for a, smiles in pieces_of((g,)).items()}
 
 
 @lru_cache(maxsize=None)
@@ -44,7 +42,6 @@ def n_chain_targets(piece: str) -> int:
     """Chain attachment points of a piece (0 for cores built from isoprene units and ArchLips cores)"""
     if piece not in _pieces():
         return 0
-    from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import CHAIN_PLACEHOLDERS
     smiles = _pieces()[piece][1]
     return sum(smiles.count(f'[{p}]') for p in CHAIN_PLACEHOLDERS)
 
@@ -53,7 +50,6 @@ def n_chain_targets(piece: str) -> int:
 def _composition(piece: str) -> Counter:
     """Atoms (with H) of a piece without placeholders, bonding pieces does not change the H count"""
     from rdkit import Chem
-    from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import PLACEHOLDER_ELEMENTS
     mol = Chem.AddHs(Chem.MolFromSmiles(_pieces()[piece][1]))
     return Counter(a.GetSymbol() for a in mol.GetAtoms() if a.GetSymbol() not in PLACEHOLDER_ELEMENTS)
 

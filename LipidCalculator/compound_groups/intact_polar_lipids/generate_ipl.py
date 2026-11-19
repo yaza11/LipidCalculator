@@ -6,8 +6,8 @@ CONVENTIONS for IPL naming
 - IPLs are built from head groups, a core/ backbone and chains, given by name (e.g. 'PE DAG C16:0 C18:1')
 - an IPL does not have to have all of those parts, but it needs exactly one core
 - the pieces (except chains) are defined in compound_groups/package.json (see pieces_from_json.py), its groups are
-    - head groups and functional groups (e.g. 1G, 2G, PC, PE, PG, PI, SQ, P), at most two per molecule
-    - cores: core lipids (e.g. DAG, DEG, AEG, CER, DGTS, AR, GDGT0, ...), quinones and carotenoids (see CORE_GROUPS)
+    - head groups and functional groups (e.g. 1G, 2G, PC, PE, PG, PI, SQ, P), at most two per molecule (HEAD_GROUPS)
+    - cores: core lipids (e.g. DAG, DEG, AEG, CER, DGTS, AR, GDGT0, ...), quinones and carotenoids (CORE_GROUPS)
 - cores can also be
     - isoprenoid cores built from isoprene units, e.g. GDGT(40:0_40:0(2cp)) or AR(20:0_25:0)
       (see isoprenoid_blocks.py)
@@ -17,10 +17,7 @@ CONVENTIONS for IPL naming
       (e.g. P of phospholipids or the anomeric C of sugars). Cores with two attachment points (e.g. GDGTs) can take
       two head groups, atom map numbers on the Fr atoms set their order
     - Cs, Rb: chains, at the core first, then at the head groups (e.g. acylated sugars)
-- chains are acyclic carbon chains given as C<carbon atoms>:<double bonds>, optionally followed by hydroxyl groups
-    - C18:1;(2OH): hydroxyl group at C2
-    - C24:0;O or C24:0;2O: hydroxyl group(s) without position, placed at the first free carbons from C2
-    - double bonds are spread evenly along the chain
+- chains are acyclic carbon chains, e.g. C18:1, C18:1;(2OH), C24:0;O (notation and structure: see chains.py)
     - C0:0 is an empty chain (e.g. lyso lipids), the chain carbons contained in the piece are removed as well
     - if only one chain is given for a piece with several chain attachment points, the chain is treated as a sum
       composition and split over all of them (remainders on the last chains)
@@ -31,32 +28,26 @@ CONVENTIONS for IPL naming
   (see isoprenoid_chains.py)
 """
 import logging
-import re
-import warnings
 from typing import Iterable
 
-import matplotlib.pyplot as plt
-import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
-from rdkit.Chem.Descriptors import ExactMolWt
-from rdkit.Chem.rdchem import Mol, Atom, EditableMol
+from rdkit.Chem.rdchem import Mol, Atom
 
+from LipidCalculator.compound_groups.intact_polar_lipids.chains import CHAIN_PLACEHOLDER, is_chain, parse_chain, \
+    split_sum_composition, chain_smiles, hydroxy_indices, chain_name_smiles
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import PLACEHOLDER_ELEMENTS, \
-    get_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, IPL_PIECES, CORE_GROUPS, \
+    HEAD_PLACEHOLDER, get_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, HEAD_GROUPS, CORE_GROUPS, \
     CHAINS_IN_ISOPRENE_UNITS, CHAIN_PLACEHOLDERS, implicit_chain
 from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_chains import modify_isoprenoid_chains, \
     clear_chain_marks, add_tetraether_double_bonds, add_isoprenoid_hydroxy, add_isoprenoid_methyls
 from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import is_block_core, block_core_smiles
 from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import is_archlips_core, archlips_core_smiles
 
-from LipidCalculator.rdkit.plotting import mplt_mol, plt_indices_bond
 from LipidCalculator.rdkit.util import add_indices, mol_from_str, get_combined
 
 logger = logging.getLogger(__name__)
 
-# chains are given as e.g. C16:0, C18:1;(2OH) (hydroxyl group at C2), C24:0;O (one OH, first free position from C2)
-CHAIN_RE = re.compile(r'C(\d+):(\d+)((?:;[^;]+)*)')
 # atom property marking the attachment point of an empty chain (C0:0), value: carbons of the chain in the piece
 EMPTY_CHAIN_PROP = 'empty_chain'
 EMPTY_CHAIN_STRICT_PROP = 'empty_chain_strict'
@@ -65,13 +56,20 @@ PIECE_ROLE_PROP = 'ipl_role'
 PIECE_NAME_PROP = 'ipl_piece'
 
 
+def _show(mol: Mol) -> None:
+    import matplotlib.pyplot as plt
+    from LipidCalculator.rdkit.plotting import mplt_mol
+    mplt_mol(mol)
+    plt.show()
+
+
 def _combine_molecules_at_positions(
         mols_or_combo: Iterable[Mol] | Mol,
         bond_positions: Iterable[tuple[int | str, int | str]]
 ) -> Mol:
     """
     Combine molecules with single bonds at given atoms. Can either provide the index
-    (from plt_indices_bond) or placeholder atoms (if they are unique)
+    (from plt_indices_bond) or placeholder atoms (if they are unique). Raises ValueError if a bond cannot be formed.
 
     following https://asteeves.github.io/blog/2015/01/14/editing-in-rdkit/
     """
@@ -84,143 +82,52 @@ def _combine_molecules_at_positions(
 
     def get_bond_atom_for_placeholder(combo: Mol, idx: int) -> Atom:
         """Get the atom that is bonded to the placeholder"""
-        placeholder: Atom = combo.GetAtomWithIdx(idx)
-        neighbours: list[Atom] = placeholder.GetNeighbors()
-
-        assert len(neighbours) == 1, \
-            'placeholder has more than one bond, please specify atom at which to bond by index'
+        neighbours: list[Atom] = combo.GetAtomWithIdx(idx).GetNeighbors()
+        if len(neighbours) != 1:
+            raise ValueError('placeholder has more than one bond, please specify atom at which to bond by index')
         return neighbours[0]
 
     def get_placeholder_for_bond_atom(combo: Mol, idx: int) -> Atom | None:
         """Find the placeholder atom for an atom specified by its index"""
         placeholders: list[Atom] = [n for n in combo.GetAtomWithIdx(idx).GetNeighbors()
                                     if n.GetSymbol() in PLACEHOLDER_ELEMENTS]
-        assert len(placeholders) <= 1, f'expected one or no placeholder item for atom with index {idx}'
+        if len(placeholders) > 1:
+            raise ValueError(f'expected one or no placeholder item for atom with index {idx}')
         return placeholders[0] if placeholders else None
 
-    def get_bond_atom(combo: Mol, mol_pos: int | str, idx_is_bond_atom: bool) -> tuple[int, int | None]:
+    def get_bond_atom(combo: Mol, mol_pos: int | str) -> tuple[int, int | None]:
         """Determine indices of bond and placeholder atoms from inputs. Placeholder index may be missing."""
         if isinstance(mol_pos, str):  # placeholder provided by symbol
-            assert mol_pos in PLACEHOLDER_ELEMENTS, f'atom {mol_pos} is not a placeholder'
-            assert not idx_is_bond_atom, \
-                'if atom type is given, can only determine bond atom from a placeholder'
+            if mol_pos not in PLACEHOLDER_ELEMENTS:
+                raise ValueError(f'atom {mol_pos} is not a placeholder')
             placeholders: list[Atom] = [atom for atom in combo.GetAtoms() if atom.GetSymbol() == mol_pos]
-            assert len(placeholders) == 1, \
-                f'expected to find exactly 1 {mol_pos} atom, but found {len(placeholders)}'
+            if len(placeholders) != 1:
+                raise ValueError(f'expected to find exactly 1 {mol_pos} atom, but found {len(placeholders)}')
             placeholder_idx: int = placeholders[0].GetIdx()
-            bond_atom_idx: int = get_bond_atom_for_placeholder(combo, placeholder_idx).GetIdx()
-        elif idx_is_bond_atom:  # bond atom given, find placeholder
-            bond_atom_idx: int = mol_pos
-            placeholder: Atom | None = get_placeholder_for_bond_atom(combo, bond_atom_idx)
-            placeholder_idx = placeholder.GetIdx() if isinstance(placeholder, Atom) else None
-        else:  # idx of placeholder given, find bond atom
-            placeholder_idx: int = mol_pos
-            bond_atom_idx: int = get_bond_atom_for_placeholder(combo, placeholder_idx).GetIdx()
-        return bond_atom_idx, placeholder_idx
+            return get_bond_atom_for_placeholder(combo, placeholder_idx).GetIdx(), placeholder_idx
+        if is_bond_atom(combo, mol_pos):  # bond atom given, find placeholder
+            placeholder: Atom | None = get_placeholder_for_bond_atom(combo, mol_pos)
+            return mol_pos, (placeholder.GetIdx() if placeholder is not None else None)
+        # idx of placeholder given, find bond atom
+        return get_bond_atom_for_placeholder(combo, mol_pos).GetIdx(), mol_pos
 
-    def combine_at_indices(
-            em: EditableMol,
-            mol1_idx: int,
-            mol2_idx: int,
-            mol1_placeholder: int | None,
-            mol2_placeholder: int | None
-    ) -> None:
-        """Add a bond by replacing two placeholder molecules, so
-        R1-Fr Rb-R2 --> R1-R2
-        """
-        if mol1_placeholder is not None:
-            placeholders_to_remove.append(mol1_placeholder)
-        if mol2_placeholder is not None:
-            placeholders_to_remove.append(mol2_placeholder)
-        em.AddBond(mol1_idx, mol2_idx, order=Chem.BondType.SINGLE)
-
-    # Combine molecules
-    if not isinstance(mols_or_combo, Mol):
-        _combo = get_combined(mols_or_combo)
-    else:
-        _combo = mols_or_combo
-
-    em = Chem.EditableMol(_combo)
-    # form bonds between pairs of provided indices/ atoms
+    combo = mols_or_combo if isinstance(mols_or_combo, Mol) else get_combined(mols_or_combo)
+    em = Chem.EditableMol(combo)
+    # form bonds between pairs of provided indices/ atoms (R1-Fr Rb-R2 --> R1-R2), then remove the placeholders
     placeholders_to_remove: list[int] = []
     for mol1_position, mol2_position in bond_positions:
-        # attempt to infer whether bond atom or placeholder has been provided
-        _mol1_idx_is_bond_atom = is_bond_atom(_combo, mol1_position)
-        _mol2_idx_is_bond_atom = is_bond_atom(_combo, mol2_position)
-
         try:
-            _mol1_idx, _mol1_placeholder = get_bond_atom(_combo, mol1_position, _mol1_idx_is_bond_atom)
-            _mol2_idx, _mol2_placeholder = get_bond_atom(_combo, mol2_position, _mol2_idx_is_bond_atom)
-            # Remove placeholders and form bond
-            combine_at_indices(em, _mol1_idx, _mol2_idx, _mol1_placeholder, _mol2_placeholder)
-        except AssertionError as _e:
-            warnings.warn(f'bond between placeholders {mol1_position, mol2_position} could not be formed: {_e}')
+            idx1, placeholder1 = get_bond_atom(combo, mol1_position)
+            idx2, placeholder2 = get_bond_atom(combo, mol2_position)
+        except ValueError as e:
+            raise ValueError(f'bond between {mol1_position, mol2_position} could not be formed: {e}') from None
+        placeholders_to_remove.extend(p for p in (placeholder1, placeholder2) if p is not None)
+        em.AddBond(idx1, idx2, order=Chem.BondType.SINGLE)
 
     for ph_idx in sorted(placeholders_to_remove, reverse=True):
         em.RemoveAtom(ph_idx)
 
     return em.GetMol()
-
-
-def _double_bond_indices(chain_length: int, double_bonds: int) -> set[int]:
-    """Chain atom indices at which a double bond to the next atom starts, spaced equally along the chain"""
-    return set(np.round(np.linspace(0, chain_length, double_bonds + 2)[1:-1]).astype(int) - 1)
-
-
-def _spread(total: int, n_parts: int) -> list[int]:
-    """Split total into n_parts nearly equal integers, the remainder goes to the last parts"""
-    return [total // n_parts + (i >= n_parts - total % n_parts) for i in range(n_parts)]
-
-
-def _get_chain_smiles(chain_length: int, double_bonds: int, hydroxy: Iterable[int] = ()) -> str:
-    """
-    Generate the smiles for a chain of a certain length with a certain number of double bonds. Spaces double bonds
-    equally along the chain. Cs is used as a placeholder. hydroxy are the indices of chain atoms (starting at 0
-    for the atom bonded to the placeholder) with an OH group."""
-    assert chain_length >= double_bonds, \
-        f"Cannot fit {double_bonds} in chain of length {chain_length}"
-    idcs_double_bonds = _double_bond_indices(chain_length, double_bonds)
-    hydroxy = set(hydroxy)
-    assert all(0 <= i < chain_length for i in hydroxy), f'hydroxyl groups {hydroxy} outside of chain'
-
-    chain = '[Cs]'
-
-    for i in range(chain_length):
-        chain += 'C'
-        if i in hydroxy:
-            chain += '(O)'
-        if i in idcs_double_bonds:
-            chain += '='
-
-    return chain
-
-
-def _parse_chain(chain: str) -> tuple[int, int, str]:
-    """E.g., 'C18:1;(2OH)' --> (18, 1, ';(2OH)')"""
-    match = CHAIN_RE.fullmatch(chain)
-    assert match is not None, f'{chain} is not a valid chain (e.g. C18:1, C16:0;(2OH), C24:0;O)'
-    return int(match.group(1)), int(match.group(2)), match.group(3)
-
-
-def _hydroxy_indices(modifications: str, chain_length: int, double_bonds: int, n_core_carbons: int) -> list[int]:
-    """Chain atom indices of the hydroxyl groups, the numbering of the modifications includes the carbon atoms of
-    the core (C2 of an acyl chain is the first atom of the chain if the core contains the carbonyl carbon)"""
-    positions: list[int] = []
-    n_unspecified = 0
-    for part in modifications.split(';')[1:]:
-        if m := re.fullmatch(r'\((\d+)OH\)', part):
-            positions.append(int(m.group(1)))
-        elif m := re.fullmatch(r'(\d*)O', part):
-            n_unspecified += int(m.group(1) or 1)
-        else:
-            raise ValueError(f'unknown chain modification {part}')
-    indices = [pos - 1 - n_core_carbons for pos in positions]
-    # unspecified hydroxyl groups at the first free carbon atoms (from C2), avoiding double bonds
-    db = _double_bond_indices(chain_length, double_bonds)
-    candidates = [i for i in range(max(1 - n_core_carbons, 0), chain_length)
-                  if i not in indices and i not in db and i - 1 not in db]
-    assert len(candidates) >= n_unspecified, f'chain too short for {n_unspecified} hydroxyl groups'
-    return indices + candidates[:n_unspecified]
 
 
 def _remove_empty_chain_atoms(mol: Mol) -> Mol:
@@ -255,166 +162,49 @@ def _remove_empty_chain_atoms(mol: Mol) -> Mol:
     return rw.GetMol()
 
 
-def remove_placeholder_atoms(
-        mol: Mol
-) -> Mol:
+def remove_placeholder_atoms(mol: Mol) -> Mol:
     """Remove atoms that are being used as placeholders."""
     edmol: Chem.EditableMol = Chem.EditableMol(mol)
-    atoms_to_remove = [atom.GetIdx()
-                       for atom in mol.GetAtoms()
-                       if atom.GetSymbol() in PLACEHOLDER_ELEMENTS]
-
+    atoms_to_remove = [atom.GetIdx() for atom in mol.GetAtoms() if atom.GetSymbol() in PLACEHOLDER_ELEMENTS]
     # Remove in reverse order to avoid index shift
     for idx in sorted(atoms_to_remove, reverse=True):
         edmol.RemoveAtom(idx)
-
-    clean: Mol = edmol.GetMol()
-    clean = Chem.RemoveHs(clean)
-
-    return clean
+    return Chem.RemoveHs(edmol.GetMol())
 
 
-def connect_ipl_pieces(
-        head: str,
-        core: str,
-        chain1: tuple[int, int] | str | None = None,
-        chain2: tuple[int, int] | str | None = None,
-        bond_positions: Iterable[tuple[str | int, str | int]] = None,
-        plts: bool = False
-):
-    """Piece together an intact polar lipid from the provided head and core (SMILES), chains and bond positions
-    (asked for interactively if not provided). Modifications of chains given as strings are ignored, the chain lengths
-    are not corrected for carbons in the pieces. Not intended to be called directly, use ipl_automatic_bonds."""
-    if isinstance(chain1, str):
-        chain1 = _parse_chain_str(chain1)
-    if isinstance(chain2, str):
-        chain2 = _parse_chain_str(chain2)
-
-    if chain1 is not None:
-        chain1: str = _get_chain_smiles(*chain1)
-    if chain2 is not None:
-        chain2: str = _get_chain_smiles(*chain2)
-
-    mols: list[Mol] = [mol_from_str(mol) for mol in [head, core, chain1, chain2] if mol is not None]
-
-    if bond_positions is None:  # manual input
-        bond_positions = get_bonds_interactively(mols)
-    # combine
-    combined = _combine_molecules_at_positions(
-        mols, bond_positions
-    )
-    clean = remove_placeholder_atoms(combined)
-
-    if plts:
-        mplt_mol(clean)
-        plt.show()
-
-        # fig, axs = plt.subplots()
-        # mol = add_numbers(clean.__copy__())
-        #
-        # # match_head = mol.GetSubstructMatch(head)
-        # # match_core = mol.GetSubstructMatch(remove_placeholders(remove_placeholders(core)))
-        # # match_chain = mol.GetSubstructMatch(add_chain(Chem.MolFromSmiles('[Cs]'), chain1)[0])
-        # # if chain2 is not None:
-        # #     match_chain2 = add_chain(Chem.MolFromSmiles('[Cs]'), chain2)
-        # #     match_chain = match_chain + match_chain2
-        #
-        # # add highlights
-        # highlight_colors = {}
-        # # Assign colors to each part
-        # colors = {
-        #     'head': (1, 0, 0),  # Red
-        #     'core': (0, 1, 0),  # Green
-        #     'tail': (0, 0, 1)  # Blue
-        # }
-        #
-        # # for atom_idx in match_head:
-        # #     highlight_colors[atom_idx] = colors['head']
-        # # # Highlight core atoms
-        # # for atom_idx in match_core:
-        # #     highlight_colors[atom_idx] = colors['core']
-        # # Highlight tail atoms
-        # # for atom_idx in match_chain:
-        # #     highlight_colors[atom_idx] = colors['tail']
-        #
-        # drawer = rdMolDraw2D.MolDraw2DCairo(2000, 2000)
-        # # drawer.DrawMolecule(
-        # #     mol,
-        # #     highlightAtoms=sum([match_head, match_core, match_chain], ()),
-        # #     highlightAtomColors=highlight_colors
-        # # )
-        #
-        # # drawer.DrawMolecule(
-        # #     mol,
-        # #     highlightAtoms=match_head
-        # #     highlightAtomColors=highlight_colors
-        # # )
-        #
-        # # highlight_atoms = list(sum([match_head, match_core, match_chain], ()))
-        # # highlight_atoms = list(sum([match_head, match_core], ()))
-        #
-        # # drawer.FinishDrawing()
-        # rdMolDraw2D.PrepareAndDrawMolecule(
-        #     drawer=drawer,
-        #     mol=mol,
-        #     # highlightAtoms=highlight_atoms,
-        #     highlightAtomColors=highlight_colors
-        # )
-        #
-        # drawer.FinishDrawing()
-        # img_data = drawer.GetDrawingText()
-        # img = Image.open(BytesIO(img_data))
-        #
-        # # img = np.array(img)
-        #
-        # # img = Draw.MolToImage(
-        # #     mol,
-        # #     size=(1000, 1000),
-        # #     highlightAtoms=sum([match_head, match_core, match_chain], ()),
-        # #     atomColors=highlight_colors,
-        # #     bla=1
-        # # )
-        #
-        # axs.imshow(img, interpolation='none')
-        # axs.set_axis_off()
-        # plt.show()
-
-    return clean
-
-
-def _parse_chain_str(chain: str | tuple[int, int]) -> tuple[int, int]:
-    """E.g., 'C30:2' --> (30, 2), modifications of the chain are ignored"""
-    if not isinstance(chain, str):
-        assert len(chain) == 2
-        return chain
-    l, db, _ = _parse_chain(chain)
-    return l, db
-
-
-def get_struct(inpt: str | tuple[int, int]) -> str | None:
+def get_struct(inpt: str | tuple[int, int]) -> str:
     """SMILES (with placeholders) of a chain (str, e.g. 'C18:1;(2OH)', or tuple (length, double bonds)), an
     isoprenoid core built from isoprene units (e.g. GDGT(40:0_40:0(2cp))), an ArchLips core (e.g. GDGT-2a) or the
-    name of an IPL piece. None (with a warning) if the name is unknown."""
+    name of an IPL piece. Raises KeyError if the name is unknown."""
     if not isinstance(inpt, str):
         assert len(inpt) == 2
-        return _get_chain_smiles(*inpt)
-    if CHAIN_RE.fullmatch(inpt):
-        l, db, modifications = _parse_chain(inpt)
-        return _get_chain_smiles(l, db, _hydroxy_indices(modifications, l, db, 0))
-    elif is_block_core(inpt):
+        return chain_smiles(*inpt)
+    if is_chain(inpt):
+        return chain_name_smiles(inpt)
+    if is_block_core(inpt):
         # isoprenoid core build from isoprene units, e.g. GDGT(40:0_40:0(2cp)) or AR(20:0_25:0)
         return block_core_smiles(inpt)
-    elif inpt not in ABBREVIATIONS and is_archlips_core(inpt):
+    if inpt in ABBREVIATIONS:
+        return get_smiles(inpt)
+    if is_archlips_core(inpt):
         # tetraether core of the ArchLips library, e.g. GDGT-2a
         return archlips_core_smiles(inpt)
-    elif inpt not in ABBREVIATIONS:
-        warnings.warn(f'structure with name {inpt} not found, returning None')
-        return None
-    return get_smiles(inpt)
+    raise KeyError(f'structure with name {inpt} not found')
+
+
+def piece_group(name: str) -> str | None:
+    """'chain', the group of package.json (HEAD_GROUPS, CORE_GROUPS), 'core lipids' for isoprenoid and ArchLips cores,
+    None if unknown"""
+    if is_chain(name):
+        return 'chain'
+    if name in ABBREVIATION_TO_GROUP:
+        return ABBREVIATION_TO_GROUP[name]
+    return 'core lipids' if is_block_core(name) or is_archlips_core(name) else None
 
 
 def get_bonds_interactively(mols: Iterable[Mol]) -> list[tuple[int, int]]:
     """Draw a molecule with atom indices and ask for bonds between indices"""
+    from LipidCalculator.rdkit.plotting import plt_indices_bond
     plt_indices_bond(mols)
     bond_positions = []
     while True:
@@ -481,52 +271,22 @@ def ipl_automatic_bonds(
     Atoms of the returned molecule carry the role (PIECE_ROLE_PROP: head1, head2, core, chain) and name
     (PIECE_NAME_PROP) of the piece they come from.
     """
-
-    def _group(name: str, is_chain_: bool) -> str | None:
-        if is_chain_:
-            return 'chain'
-        if name in ABBREVIATION_TO_GROUP:
-            return ABBREVIATION_TO_GROUP[name]
-        return 'core lipids' if is_block_core(name) or is_archlips_core(name) else None
-
-    def _check_piece_types(names_: list[str]) -> tuple[list[str], list[bool], int, str]:
-        is_chain_: list[bool] = [CHAIN_RE.fullmatch(name) is not None for name in names_]
-        grps_: list[str | None] = [_group(name, _is_chain) for name, _is_chain in zip(names_, is_chain_)]
-        assert None not in grps_, \
-            (f'cannot use name(s) {[name for name, grp in zip(names_, grps_) if grp is None]} '
-             f'because they are not associated with a group')
-        cores_: list[str] = [name for name, grp in zip(names_, grps_) if grp in CORE_GROUPS]
-        assert len(cores_) == 1, \
-            f'automatic bonding only works with exactly one core unit but got {dict(zip(names_, grps_))}'
-        assert grps_.count('head groups') + grps_.count('functional groups') <= 2, \
-            'automatic bonding only works with at most two functional or head group units'
-
-        return grps_, is_chain_, sum(is_chain_), cores_[0]
-
-    def _split_chains(chain_: str, n_parts: int) -> list[str]:
-        """Split a sum composition into n_parts chains, the remainders go to the last chains, hydroxyl groups without
-        position (e.g. C54:3;O2, positions are not defined for sum compositions) are spread over the chains"""
-        logger.info(f'splitting chain: {chain_}')
-        l, db, modifications = _parse_chain(chain_)
-        assert not re.search(r'\(\d+OH\)', modifications), \
-            f'cannot split chain with positioned modifications {chain_}'
-        n_oh = sum(int(m.group(1) or 1) for m in re.finditer(r';(\d*)O(?=;|$)', modifications))
-        chains_ = [f'C{l_}:{db_}' + {0: '', 1: ';O'}.get(oh, f';{oh}O')
-                   for l_, db_, oh in zip(_spread(l, n_parts), _spread(db, n_parts), _spread(n_oh, n_parts))]
-        logger.info(f'new chains: {chains_}')
-        return chains_
-
-    # ensure list and make copy
     names: list[str] = list(names)
-
-    grps, is_chain, n_chains, core = _check_piece_types(names)
+    groups: list[str | None] = [piece_group(name) for name in names]
+    assert None not in groups, \
+        f'cannot use name(s) {[n for n, g in zip(names, groups) if g is None]} because they are not associated with a group'
+    cores: list[str] = [name for name, group in zip(names, groups) if group in CORE_GROUPS]
+    assert len(cores) == 1, f'automatic bonding only works with exactly one core unit but got {dict(zip(names, groups))}'
+    core: str = cores[0]
+    assert sum(g in HEAD_GROUPS for g in groups) <= 2, \
+        'automatic bonding only works with at most two functional or head group units'
 
     # pieces (core and head groups) in the order of names, chains are added later
-    piece_names: list[str] = [name for name, _is_chain in zip(names, is_chain) if not _is_chain]
-    piece_groups: list[str] = [grp for grp, _is_chain in zip(grps, is_chain) if not _is_chain]
+    piece_names: list[str] = [name for name, group in zip(names, groups) if group != 'chain']
+    piece_groups: list[str] = [group for group in groups if group != 'chain']
     mols: list[Mol] = [mol_from_str(get_struct(name)) for name in piece_names]
     core_piece: int = piece_names.index(core)
-    head_pieces: list[int] = [i for i, g in enumerate(piece_groups) if g in ('head groups', 'functional groups')]
+    head_pieces: list[int] = [i for i, g in enumerate(piece_groups) if g in HEAD_GROUPS]
 
     # attachment points of chains: core first, then head groups, in the order of the placeholders in the SMILES
     targets: list[tuple[int, int, str]] = [
@@ -535,21 +295,19 @@ def ipl_automatic_bonds(
         for atom in mols[i].GetAtoms() if atom.GetSymbol() in CHAIN_PLACEHOLDERS
     ]
 
-    if split_chain and (n_chains == 1) and (len(targets) >= 2):  # splitting chain over all attachment points
-        chain: str = names.pop(grps.index('chain'))
-        names.extend(_split_chains(chain, len(targets)))
-        # call again with split chains
-        return ipl_automatic_bonds(names, split_chain=False, sort_chains=sort_chains, plts=plts, idx_plt=idx_plt,
-                                   core_chains=core_chains, core_double_bonds=core_double_bonds,
-                                   core_hydroxy=core_hydroxy, core_methyls=core_methyls)
-
-    chains: list[tuple[int, int, str]] = [_parse_chain(name) for name, _is_chain in zip(names, is_chain) if _is_chain]
+    chain_names: list[str] = [name for name, group in zip(names, groups) if group == 'chain']
+    if split_chain and len(chain_names) == 1 and len(targets) >= 2:
+        # sum composition, split over all attachment points
+        logger.info(f'splitting chain: {chain_names[0]}')
+        chain_names = split_sum_composition(chain_names[0], len(targets))
+        logger.info(f'new chains: {chain_names}')
+    chains: list[tuple[int, int, str]] = [parse_chain(name) for name in chain_names]
     assert len(chains) <= len(targets), \
         f'{"-".join(piece_names)} can take at most {len(targets)} chain(s), got {len(chains)}'
     # some pieces contain parts of the chain (e.g. the carbonyl carbon), the chain lengths include those
     corrections: list[tuple[int, int]] = [implicit_chain(mols[i], idx) for i, idx, _ in targets]
     # chains with modifications are given at their positions and are not sorted
-    if sort_chains and (n_chains == 2) and (targets[0][0] == targets[1][0] == core_piece) \
+    if sort_chains and (len(chains) == 2) and (targets[0][0] == targets[1][0] == core_piece) \
             and not any(modifications for _, _, modifications in chains):
         # longest chain first, combined with the bigger correction
         if chains[1][0] > chains[0][0]:
@@ -565,10 +323,10 @@ def ipl_automatic_bonds(
     bond_pairs: list[tuple[int, int]] = []
     # atom map numbers on the placeholders set the order (cores build from isoprene units), otherwise the SMILES order
     core_attachments: list[int] = [a.GetIdx() for a in sorted(
-        (a for a in mols[core_piece].GetAtoms() if a.GetSymbol() == 'Fr'), key=lambda a: a.GetAtomMapNum())]
+        (a for a in mols[core_piece].GetAtoms() if a.GetSymbol() == HEAD_PLACEHOLDER), key=lambda a: a.GetAtomMapNum())]
     for i in head_pieces:
         assert core_attachments, f'core {core} has no free attachment point left for {piece_names[i]}'
-        head_attachment = next(a.GetIdx() for a in mols[i].GetAtoms() if a.GetSymbol() == 'Fr')
+        head_attachment = next(a.GetIdx() for a in mols[i].GetAtoms() if a.GetSymbol() == HEAD_PLACEHOLDER)
         bond_pairs.append((_global(i, head_attachment), _global(core_piece, core_attachments.pop(0))))
 
     # chains
@@ -579,19 +337,17 @@ def ipl_automatic_bonds(
             atom.SetIntProp(EMPTY_CHAIN_PROP, n_core_c)
             atom.SetBoolProp(EMPTY_CHAIN_STRICT_PROP, k < len(chains))
             continue
-        l, db, modifications = chains[k]
-        lc, dbc = l - n_core_c, db - n_core_db
-        assert lc >= 0, f'chain C{l}:{db} is shorter than the {n_core_c} carbon atom(s) included in {piece_names[i]}'
-        assert dbc >= 0, f'chain C{l}:{db} has less double bonds than included in {piece_names[i]}'
-        mols.append(mol_from_str(_get_chain_smiles(lc, dbc, _hydroxy_indices(modifications, lc, dbc, n_core_c))))
-        chain_placeholder = next(a.GetIdx() for a in mols[-1].GetAtoms() if a.GetSymbol() == 'Cs')
+        length, double_bonds, modifications = chains[k]
+        lc, dbc = length - n_core_c, double_bonds - n_core_db
+        assert lc >= 0, \
+            f'chain C{length}:{double_bonds} is shorter than the {n_core_c} carbon atom(s) included in {piece_names[i]}'
+        assert dbc >= 0, f'chain C{length}:{double_bonds} has less double bonds than included in {piece_names[i]}'
+        mols.append(mol_from_str(chain_smiles(lc, dbc, hydroxy_indices(modifications, lc, dbc, n_core_c))))
+        chain_placeholder = next(a.GetIdx() for a in mols[-1].GetAtoms() if a.GetSymbol() == CHAIN_PLACEHOLDER)
         bond_pairs.append((_global(len(mols) - 1, chain_placeholder), _global(i, idx)))
 
     if idx_plt:
-        _mol = get_combined(mols)
-        _mol = add_indices(_mol)
-        mplt_mol(_mol)
-        plt.show()
+        _show(add_indices(get_combined(mols)))
 
     # mark the atoms with the piece they come from (e.g. to collapse head groups in depictions)
     for i, piece_mol in enumerate(mols):
@@ -621,19 +377,17 @@ def ipl_automatic_bonds(
     # atom map numbers only mark the isoprenoid chains in the pieces
     mol = clear_chain_marks(mol)
 
-    formula = rdMolDescriptors.CalcMolFormula(mol)
-    logger.info(f'successfully build molecule with formula {formula}')
+    logger.info(f'successfully build molecule with formula {rdMolDescriptors.CalcMolFormula(mol)}')
 
     if plts:
-        mplt_mol(mol)
-        plt.show()
+        _show(mol)
 
     Chem.SanitizeMol(mol)
     return mol
 
 
 def interactively_build_molecule(plts: bool = False, always_manual=False) -> Mol:
-    """Requires console input"""
+    """Ask for the pieces (and, if automatic bonding fails or always_manual is set, for the bonds) on the console"""
     print('enter your building blocks separated by ","')
     print(f'options: {ABBREVIATIONS}')
     print('to specify a chain, specify the number of C atoms and double bonds like this: "C30:5"')
@@ -648,60 +402,21 @@ def interactively_build_molecule(plts: bool = False, always_manual=False) -> Mol
             print('automatic structure pairing failed:', e)
             print('enter bonds manually')
 
-    smiles: list[str | None] = [get_struct(block) for block in structs.split(',')]
-    mols = [mol_from_str(s) for s in smiles if s]
-
-    bond_positions = get_bonds_interactively(mols)
-
-    mol = _combine_molecules_at_positions(mols, bond_positions)
+    mols = [mol_from_str(get_struct(block)) for block in structs.split(',')]
+    mol = _combine_molecules_at_positions(mols, get_bonds_interactively(mols))
     mol = remove_placeholder_atoms(mol)
-
-    formula = rdMolDescriptors.CalcMolFormula(mol)
-    logger.info(f'successfully build molecule with formula {formula}')
+    logger.info(f'successfully build molecule with formula {rdMolDescriptors.CalcMolFormula(mol)}')
 
     if plts:
-        mplt_mol(mol)
-        plt.show()
+        _show(mol)
 
     return mol
 
 
-def test_ipl():
-    """Build PC-DAG C24:12 from the SMILES of the pieces with interactively chosen bonds"""
-    connect_ipl_pieces(
-        head=IPL_PIECES['head groups'][0]['SMILES'],
-        core=IPL_PIECES['core lipids'][0]['SMILES'],
-        chain1=(24, 12),
-        plts=True
-    )
-
-
-def test_ipl_automatic():
-    ipl_automatic_bonds('1G AR'.split(), plts=True)
-
-
 if __name__ == '__main__':
-    while False:
-        try:
-            mol = build_molecule(plts=True)
-            print(Chem.MolToSmiles(mol))
-            print(rdMolDescriptors.CalcMolFormula(mol))
-            print(ExactMolWt(mol))
-        except:
-            pass
-    # ipl_automatic_bonds('2G,DAG,C18:0,C20:4'.split(','), plts=True, idx_plt=True)
-    # mol = ipl_automatic_bonds('PE,DEG,C10:0,C1:0'.split(','), plts=True, idx_plt=True, split_chain=False)
-    # mol = ipl_automatic_bonds('PE,AEG,C0:0,C10:0'.split(','), plts=True, idx_plt=True,
-    #                           split_chain=False, sort_chains=False)
-    # mol = ipl_automatic_bonds('SQ DAG C22:0 C6:0'.split(), plts=True, idx_plt=False)
-    mol = ipl_automatic_bonds('PI DEG C34:2'.split(), plts=False, idx_plt=False, split_chain=True)
+    from rdkit.Chem.Descriptors import ExactMolWt
 
-    # mplt_mol(mol)
-
-    # from LipidCalculator.compound_groups.intact_polar_lipids.frag_from_alpha_cleavage import add_proton_to_heteroatom
-    #
-    # add_proton_to_heteroatom(mol)
-    #
-    print(Chem.MolToSmiles(mol))
-    print(ExactMolWt(mol))
-    print(rdMolDescriptors.CalcMolFormula(mol))
+    molecule = interactively_build_molecule(plts=True)
+    print(Chem.MolToSmiles(molecule))
+    print(rdMolDescriptors.CalcMolFormula(molecule))
+    print(ExactMolWt(molecule))

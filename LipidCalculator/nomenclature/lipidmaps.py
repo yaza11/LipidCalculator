@@ -10,52 +10,35 @@ import re
 
 from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import is_block_core, parse_block_core
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import ABBREVIATION_TO_GROUP, CORE_GROUPS
+from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.nomenclature.lipid import Lipid, NotSupported
 
-# MS-DIAL class -> head groups on DAG/AEG (ether lipids), heads with chains (Acyl, APG, ...) take further chains
-MSDIAL_GLYCERO: dict[str, list[str]] = {
-    'PC': ['PC'], 'PE': ['PE'], 'PS': ['PS'], 'PG': ['PG'], 'PI': ['PI'], 'PA': ['P'], 'PMeOH': ['PMeOH'],
-    'PEtOH': ['PEth'], 'MGDG': ['1G'], 'DGDG': ['2G'], 'SQDG': ['SQ'], 'DGTS': ['TMHS'], 'DGGA': ['GluA'],
-    'DGCC': ['DGCC'], 'DG': [], 'LPC': ['PC'], 'LPE': ['PE'], 'LPS': ['PS'], 'LPG': ['PG'], 'LPI': ['PI'],
-    'LPA': ['P'], 'LDGTS': ['TMHS'], 'LDGCC': ['DGCC'], 'MG': [], 'TG': ['Acyl'], 'HBMP': ['APG'], 'BMP': ['APG'],
-    'ADGGA': ['AGluA'], 'CL': ['PGPA'],
-    # LIPID MAPS (LMSD) and Goslin spellings
-    'PEth': ['PEth'], 'PEt': ['PEth'], 'PE-NMe': ['PME'], 'PE-NMe2': ['PDME'],
-}
+# lookup tables of the class names (see vocabulary.CLASSES)
+# reading: class (LIPID MAPS, MS-DIAL, Goslin spellings) -> head groups on DAG/AEG (ether lipids), heads with chains
+# (Acyl, APG, ...) take further chains
+MSDIAL_GLYCERO: dict[str, list[str]] = vocabulary.class_heads('glycerol')
 # other spellings of classes -> the class above
-CLASS_ALIASES: dict[str, str] = {'LBPA': 'BMP'}
+CLASS_ALIASES: dict[str, str] = vocabulary.class_aliases()
 # lyso lipids get an empty chain at sn-2
-MSDIAL_LYSO: set[str] = {'LPC', 'LPE', 'LPS', 'LPG', 'LPI', 'LPA', 'LDGTS', 'LDGCC', 'MG'}
-# MS-DIAL class -> head groups on the ceramide core
-MSDIAL_SPHINGO: dict[str, list[str]] = {
-    'Cer': [], 'SM': ['PC'], 'HexCer': ['1G'], 'Hex2Cer': ['2G'], 'Hex3Cer': ['3G'], 'SHexCer': ['Sulfo-Gly'],
-    'CerP': ['P'], 'GM3': ['GM3'], 'AHexCer': ['AHex'], 'PI-Cer': ['PI'], 'SPB': [], 'SL': [],
-    # LIPID MAPS (LMSD) and Goslin spellings
-    'IPC': ['PI'], 'NeuAcHex2Cer': ['GM3'], 'Hex2NeuAcCer': ['GM3'],
-}
-# MS-DIAL class with one or two chains on a fixed skeleton -> core
-MSDIAL_ACYL: dict[str, str] = {'CE': 'CE', 'CAR': 'CAR', 'VAE': 'VAE', 'NAE': 'NAE', 'NAGly': 'NAGly',
-                               'NAGlySer': 'NAGlySer', 'NAOrn': 'OL'}
+MSDIAL_LYSO: set[str] = set(vocabulary.lyso_classes().values())
+# class -> head groups on the ceramide core
+MSDIAL_SPHINGO: dict[str, list[str]] = vocabulary.class_heads('sphingoid')
+# class with one or two chains on a fixed skeleton -> core
+MSDIAL_ACYL: dict[str, str] = vocabulary.skeleton_classes()
 CHAIN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O))*'
 # positions (and geometry) of double bonds after a chain, e.g. 20:5(5Z,8Z,11Z,14Z,17Z)
 DOUBLE_BOND_POSITIONS = re.compile(r'(\d+:\d+)\((?:\d+[EZ]?,)*\d+[EZ]?\)')
 # chains of glycerolipids, oxidized chains (hydroxyl groups) in LIPID MAPS (;O, ;O2) or MS-DIAL notation (;2O)
 GLYCERO_CHAIN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O\d*))*'
 
-# head groups (single) -> class of glycero(phospho)lipids and sphingolipids, as written in the LIPID MAPS Structure
-# Database (LMSD), MS-DIAL classes for those that are not in LMSD (DGGA, PMeOH)
-GLYCERO_CLASS: dict[str | None, str] = {
-    None: 'DG', 'PC': 'PC', 'PE': 'PE', 'PS': 'PS', 'PG': 'PG', 'PI': 'PI', 'P': 'PA', 'PMeOH': 'PMeOH',
-    'PEth': 'PEth', 'PME': 'PE-NMe', 'PDME': 'PE-NMe2', '1G': 'MGDG', '2G': 'DGDG', 'SQ': 'SQDG', 'TMHS': 'DGTS', 'GluA': 'DGGA', 'DGCC': 'DGCC',
-    'Acyl': 'TG',
-}
+# writing: head group (single, None without) -> class of glycero(phospho)lipids and sphingolipids
+GLYCERO_CLASS: dict[str | None, str] = vocabulary.class_names('glycerol')
+SPHINGO_CLASS: dict[str | None, str] = vocabulary.class_names('sphingoid')
 # number of chains of the molecular species (if not two)
-GLYCERO_N_CHAINS: dict[str, int] = {'TG': 3}
-LYSO_CLASS: dict[str, str] = {'DG': 'MG', 'PC': 'LPC', 'PE': 'LPE', 'PS': 'LPS', 'PG': 'LPG', 'PI': 'LPI',
-                              'PA': 'LPA', 'DGTS': 'LDGTS', 'DGCC': 'LDGCC'}
-SPHINGO_CLASS: dict[str | None, str] = {None: 'Cer', 'PC': 'SM', '1G': 'HexCer', '2G': 'Hex2Cer', '3G': 'Hex3Cer',
-                                        'Sulfo-Gly': 'SHexCer', 'P': 'CerP', 'GM3': 'NeuAcHex2Cer',
-                                        'PI': 'IPC'}
+GLYCERO_N_CHAINS: dict[str, int] = vocabulary.chain_counts()
+# class -> class of its lyso form
+LYSO_CLASS: dict[str, str] = vocabulary.lyso_classes()
+# sphingoid cores -> oxygens of the sphingoid base in the name (;O2, ;O3)
 SPHINGO_CORES: dict[str, str] = {'CER': 'O2', 'DHCER': 'O2', 'PCER': 'O3'}
 
 

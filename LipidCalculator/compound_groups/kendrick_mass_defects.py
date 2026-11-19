@@ -27,10 +27,11 @@ from rdkit import Chem, RDLogger
 
 from LipidCalculator.adduct.parser import Adduct
 from LipidCalculator.compound_creation.formula_parser import CompoundDict, hill_formula
-from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import archlips_cores
+from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import TETRAETHER_FAMILIES, archlips_cores
+from LipidCalculator.compound_groups.intact_polar_lipids.chains import max_double_bonds
 from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import ipl_automatic_bonds
 from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES, CORE_GROUPS, \
-    chain_targets
+    HEAD_GROUPS, chain_targets, n_head_attachments, pieces_of
 from LipidCalculator.nomenclature import Lipid
 from LipidCalculator.nomenclature.names import parse_name
 
@@ -45,7 +46,6 @@ KMD_SHIFTS: dict[str, str] = {
     '+HPO3': 'HPO3',
     '+SO3': 'SO3',
 }
-HEAD_GROUPS: tuple[str, ...] = ('functional groups', 'head groups')
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -106,12 +106,12 @@ def _standard_name(head: str, core: str, chains: list[str]) -> str:
 
 def lipid_classes() -> tuple[pd.DataFrame, pd.DataFrame]:
     """KMDs of all cores and head-core combinations, and the combinations that could not be built"""
-    heads = [(e['abbreviation'], e['SMILES']) for g in HEAD_GROUPS for e in IPL_PIECES[g]]
+    heads = list(pieces_of(HEAD_GROUPS).items())
     rows, failures = [], []
     for group in CORE_GROUPS:
         for entry in IPL_PIECES[group]:
             core, core_smiles = entry['abbreviation'], entry['SMILES']
-            options = [('', None)] + (heads if '[Fr]' in core_smiles else [])
+            options = [('', None)] + (heads if n_head_attachments(core_smiles) else [])
             for head, head_smiles in options:
                 targets = chain_targets(core_smiles) + (chain_targets(head_smiles) if head_smiles else [])
                 chains = _reference_chains(targets)
@@ -155,7 +155,7 @@ def archlips_classes(increments: dict[str, CompoundDict]) -> pd.DataFrame:
 
 
 # lipid families of the cores for the overview plot (in plotting order)
-TETRAETHER_CORE = re.compile(r'(GDGT|BDGT|PDGT|GMGT|GTGT|GDD|BDD|PDD|BPD)')
+TETRAETHER_CORE = re.compile('|'.join([*TETRAETHER_FAMILIES, 'BPD']))
 CORE_FAMILIES: dict[str, set[str]] = {
     'glycerolipids': {'DAG', 'DEG', 'AEG', 'DGTS', 'BL'},
     'sphingolipids': {'CER', 'DHCER', 'PCER', 'SL'},
@@ -196,7 +196,7 @@ def tg_series(limits: dict = TG_LIMITS) -> pd.DataFrame:
     """KMDs of triacylglycerols (sum compositions, built from their LIPID MAPS names)"""
     rows = []
     for n in range(limits['carbons'][0], limits['carbons'][1] + 1):
-        for db in range(limits['double_bonds'][0], min(limits['double_bonds'][1], (n - 12) // 3) + 1):
+        for db in range(limits['double_bonds'][0], min(limits['double_bonds'][1], max_double_bonds(n, 3)) + 1):
             for n_oh in range(limits['hydroxy'][0], limits['hydroxy'][1] + 1):
                 name = f'TG {n}:{db}' + {0: '', 1: ';O'}.get(n_oh, f';O{n_oh}')
                 try:
@@ -293,7 +293,7 @@ def add_clusters(measured: pd.DataFrame, clusters: pd.DataFrame) -> pd.DataFrame
     """Add the columns cluster (and cluster_color) to the measured features, features without a cluster get NaN"""
     clusters = clusters.drop_duplicates('feature_id').rename(columns={'color': 'cluster_color'})
     return measured.drop(columns=['cluster', 'cluster_color'], errors='ignore').merge(clusters, on='feature_id',
-                                                                                     how='left')
+                                                                                      how='left')
 
 
 # ---------------------------------------------------------------------------------------------------------------------
