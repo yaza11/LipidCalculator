@@ -11,7 +11,7 @@ setup(
                       'requests', 'tqdm', 'IsoSpecPy', 'scipy', 'pygoslin'
                       # 'msIO'  # take out requirement for now
                       ],
-    packages=find_packages(),
+    packages=find_packages(include=['LipidCalculator', 'LipidCalculator.*']),
     include_package_data=True,
     entry_points={'gui_scripts': ['lipidcalculator-gui = LipidCalculator.gui.app:main']},
 )

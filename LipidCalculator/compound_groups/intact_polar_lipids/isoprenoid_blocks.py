@@ -700,12 +700,6 @@ def attach_isoprenoid_chains(template: str, chains: list[ChainBlock]) -> str:
     return Chem.MolToSmiles(mol).replace('[O]', 'O')
 
 
-def positioned_spec(spec: str) -> str:
-    """Spec with the modifications given as numbers at the positions where they are placed"""
-    a = _assemble(spec)
-    return format_block_core(a.core_type, a.chains, a.options)
-
-
 def block_core_smiles(spec: str) -> str:
     # rdkit writes O bonded to Fr as [O], which would keep no H once the placeholder is removed (all O atoms with
     # brackets are bonded to placeholders, the cores have no charges or radicals)

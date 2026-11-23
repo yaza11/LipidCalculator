@@ -18,9 +18,6 @@ from functools import lru_cache
 
 logger = logging.getLogger(__name__)
 
-# levels of structural detail (pygoslin LipidLevel), from low to high
-LEVELS: tuple[str, ...] = ('species', 'molecular_species', 'sn_position', 'structure_defined', 'full_structure',
-                           'complete_structure')
 # spellings that Goslin does not know -> spellings it knows (LMSD writes PEth)
 ALIASES: dict[str, str] = {'PEth': 'PEtOH'}
 
@@ -48,12 +45,6 @@ def parse(name: str):
         return parser.parse(name)
     except Exception:
         return None
-
-
-def level(name: str) -> str | None:
-    """Level of structural detail of the name, e.g. 'species' for PC 34:1"""
-    lipid = parse(name)
-    return None if lipid is None else lipid.lipid.info.level.name.lower()
 
 
 def normalize(name: str, at_level: str | None = None) -> str | None:

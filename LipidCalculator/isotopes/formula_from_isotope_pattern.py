@@ -1,7 +1,6 @@
 """Restrict formula space from isotope pattern."""
 import numpy as np
 
-from LipidCalculator.isotopes.isotope_pattern import IsotopePattern
 from LipidCalculator.isotopes.isotopes import C13_DISTANCE
 from LipidCalculator.isotopes.standards_and_deltas import f_VPDB_C13, f_VSMOV_H2
 
@@ -54,19 +53,3 @@ def carbon_range_from_i1_i0(
     lowest_carbon_contribution = max(0., i1_i0 * (1 - relative_error) - max_other_contribution)
     min_carbon = int(np.ceil(lowest_carbon_contribution / (ratio_c13_highest + max_h_per_c * ratio_h2)))
     return max(min_carbon, 0), max(max_carbon, 0)
-
-
-def element_constraints_from_pattern(
-        pattern: IsotopePattern,
-        element_candidates: list[str],
-        **kwargs
-) -> dict[str, tuple[int, int]]:
-    """
-    Element count ranges from the measured isotope pattern (intensities of M+0 and M+1 in the first two entries).
-    Currently, the number of C atoms (see carbon_range_from_i1_i0, kwargs are passed on).
-    """
-    constraints: dict[str, tuple[int, int]] = {}
-    if 'C' in element_candidates and len(pattern.intensities) >= 2 and pattern.intensities[0] > 0 and \
-            pattern.intensities[1] > 0:
-        constraints['C'] = carbon_range_from_i1_i0(pattern.intensities[1] / pattern.intensities[0], **kwargs)
-    return constraints

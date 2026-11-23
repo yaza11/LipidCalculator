@@ -8,7 +8,6 @@ Entry points:
   Lipid.parse('PE DAG C16:0 C18:1'), with structure, composition, names and ions (loaded on first use)
 """
 from LipidCalculator.adduct.parser import Adduct, ion_table
-from LipidCalculator.compound_creation import Compound
 from LipidCalculator.compound_creation.formula_parser import CompoundDict, parse_expression
 
 

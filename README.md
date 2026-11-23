@@ -13,7 +13,7 @@ pip install git+https://github.com/yaza11/LipidCalculator.git
 Requires Python ≥ 3.11. The main dependencies (RDKit, NumPy, SciPy, pandas, IsoSpecPy, pygoslin, ...) are installed
 automatically; see [requirements.txt](requirements.txt) for the pinned versions. Some features need extras:
 
-- writing compound databases (`compound_groups/to_sql.py`, the reference library in `create_atlas.py`) uses
+- the reference library in `create_atlas.py` uses
   [msIO](https://github.com/yaza11/msIO): `pip install git+https://github.com/yaza11/msIO.git`
 - the formula table (`formulae_generation/create_database.py`) uses DuckDB
 - LIPID MAPS annotations need the SDF of the [LIPID MAPS Structure Database](https://www.lipidmaps.org/databases/lmsd/download)
@@ -155,7 +155,6 @@ Run with `--help` for all options (reference library, LMSD path, number of worke
 | `adduct/` | ion types (`[M+H]+`, `[2M+Na]+`, `[M-H2O+H]+`, ...) and ion tables |
 | `compound_creation/` | formula and expression parser (`CompoundDict`), Hill formulas |
 | `compound_groups/` | lipid pieces, IPL generation, isoprenoid cores, assembly rules, atlas, Kendrick mass defects, LMSD reader |
-| `compound_series/` | adduct and isotope series of a compound |
 | `formulae_generation/` | sum formulas from (MS1/MS2) masses: MILP, exact enumeration, formula database |
 | `isotopes/` | isotope data, pattern prediction, scoring and δ-value fitting |
 | `nomenclature/` | `Lipid` class, naming conventions, canonicalization, building-block explorer |
