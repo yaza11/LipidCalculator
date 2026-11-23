@@ -124,6 +124,9 @@ class FormulaConstraints:
         """DBE range and ratios of the neutral precursor as linear rules (for enumerate_counts)"""
         return [dbe_rule(elements, *self.dbe_range)] + self.ratio_rules()
 
+    # SIMPLIFY: the DBE / Lewis / Senior rules exist in six places: Composition (DBE, is_lewis, is_senior), here,
+    #   milp.py, precursor_fragments._Model, table/build_database.py (SQL) and table/build_list.py (own DBE table); keep
+    #   these vectorized masks and one helper that writes the MILP rows
     def rule_masks(self, elements: list[str], counts: np.ndarray) -> dict[str, np.ndarray]:
         """
         Which compositions of neutral molecules (rows of counts, columns in the order of elements) fulfil the ratios,

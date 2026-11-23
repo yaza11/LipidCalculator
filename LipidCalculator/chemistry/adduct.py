@@ -61,6 +61,9 @@ def _parse_adduct_composition(ipt: str) -> tuple[int, int, Composition]:
     return multiplicity, isotope, composition
 
 
+# SIMPLIFY: coercion str | Adduct is repeated in isotopes/pattern.py, isotopes/score.py and
+#   formulas/precursor_fragments.py; add Adduct.from_any (like Composition.from_any) and a name property for the
+#   getattr(adduct, "adduct", None) or repr(adduct) idiom
 class Adduct:
     charge: int = None
     multiplicity: int = None

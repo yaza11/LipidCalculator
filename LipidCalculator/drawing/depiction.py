@@ -106,6 +106,26 @@ def _neighbors(mol: Mol, atoms: set[int]) -> dict[int, list[int]]:
     return {i: [nb.GetIdx() for nb in mol.GetAtomWithIdx(i).GetNeighbors() if nb.GetIdx() in atoms] for i in atoms}
 
 
+def _components(mol: Mol, atoms: set[int]) -> list[list[int]]:
+    """Connected parts of the atoms (only bonds between them count), from the smallest atom index on, each part in
+    the order its atoms are found (depth first)"""
+    left = set(atoms)
+    parts = []
+    for start in sorted(atoms):
+        if start not in left:
+            continue
+        left.discard(start)
+        part, stack = [start], [start]
+        while stack:
+            for nb in mol.GetAtomWithIdx(stack.pop()).GetNeighbors():
+                if (j := nb.GetIdx()) in left:
+                    left.discard(j)
+                    part.append(j)
+                    stack.append(j)
+        parts.append(part)
+    return parts
+
+
 def _longest_path(mol: Mol, atoms: set[int]) -> list[int]:
     neighbors = _neighbors(mol, atoms)
     starts = [i for i in atoms if len(neighbors[i]) <= 1] or list(atoms)
@@ -188,18 +208,8 @@ def _over_rings(mol: Mol, path: list[int]) -> list[int]:
 def find_backbones(mol: Mol) -> list[list[int]]:
     """Backbones of the chains, oriented from the left (see module docstring), in the order they are stacked"""
     hydrocarbon = _chain_carbons(mol)
-    seen: set[int] = set()
     paths = []
-    for start in sorted(hydrocarbon):
-        if start in seen:
-            continue
-        component, stack = {start}, [start]
-        while stack:
-            for nb in mol.GetAtomWithIdx(stack.pop()).GetNeighbors():
-                if nb.GetIdx() in hydrocarbon and nb.GetIdx() not in component:
-                    component.add(nb.GetIdx())
-                    stack.append(nb.GetIdx())
-        seen |= component
+    for component in map(set, _components(mol, hydrocarbon)):
         # fused ring systems (sterols, carotenoid end groups) are not chains
         if sum(_small_ring(mol.GetAtomWithIdx(i)) for i in component) > len(component) / 2:
             continue
@@ -269,19 +279,7 @@ def _rigid_placement(mol: Mol, fixed: dict[int, np.ndarray], ideal: np.ndarray) 
     placed = np.zeros(n, dtype=bool)
     for idx, xy in fixed.items():
         pos[idx], placed[idx] = xy, True
-    free = set(range(n)) - set(fixed)
-    neighbors = _neighbors(mol, free)
-    parts = []
-    for start in sorted(free):
-        if any(start in part for part in parts):
-            continue
-        part, stack = [start], [start]
-        while stack:
-            for nb in neighbors[stack.pop()]:
-                if nb not in part:
-                    part.append(nb)
-                    stack.append(nb)
-        parts.append(part)
+    parts = _components(mol, set(range(n)) - set(fixed))
     # big parts first, they are placed most reliably
     for part in sorted(parts, key=len, reverse=True):
         anchors = sorted({nb.GetIdx() for i in part for nb in mol.GetAtomWithIdx(i).GetNeighbors()
@@ -412,17 +410,7 @@ def shorten_chains(mol: Mol, coords: np.ndarray, backbones: list[list[int]], n_k
     rw = RWMol(mol)
     coords = list(map(np.array, coords))
     # connected parts of the removed atoms each become one label
-    parts: list[set[int]] = []
-    for idx in sorted(removed):
-        if any(idx in part for part in parts):
-            continue
-        part, stack = {idx}, [idx]
-        while stack:
-            for nb in mol.GetAtomWithIdx(stack.pop()).GetNeighbors():
-                if nb.GetIdx() in removed and nb.GetIdx() not in part:
-                    part.add(nb.GetIdx())
-                    stack.append(nb.GetIdx())
-        parts.append(part)
+    parts: list[set[int]] = [set(part) for part in _components(mol, removed)]
     # close the gap left by removed middle parts (straight chains of tetraethers)
     shift = 0.0
     if straight and windows:

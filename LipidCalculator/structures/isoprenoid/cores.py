@@ -53,6 +53,8 @@ from dataclasses import dataclass, field
 from rdkit import Chem
 from rdkit.Chem import Mol, RWMol
 
+from LipidCalculator.structures.placeholders import add_head_placeholder, placeholder_smiles
+
 ISOPRENE_CARBONS: int = 5
 # backbone carbons per isoprene unit (the fifth carbon is the methyl branch)
 UNIT_BACKBONE: int = 4
@@ -162,6 +164,8 @@ def _position(half: int, position: int) -> str:
     return f'{position}' + "'" * half
 
 
+# SIMPLIFY: hydroxy holds positions here (n_hydroxy the count, total_hydroxy the sum), in structures/chains.Chain
+#   hydroxy is a count; align the names of both chain models
 @dataclass
 class IsoprenoidChain:
     """
@@ -348,6 +352,20 @@ def _add_half(rw: RWMol, n_units: int, n_removed: int = 0) -> _Half:
     return half
 
 
+def _ring_atoms(half: _Half, p: int, span: int) -> list[int] | None:
+    """Atoms of a ring from the methyl of the branched carbon at position p to the backbone carbon span positions
+    further (the methyl first, the carbon it bonds to last), None if the half has no such ring"""
+    segment = half.segment(p, p + span)
+    if segment is None or p not in half.methyls:
+        return None
+    return [half.methyls[p]] + segment
+
+
+def _close_ring(rw: RWMol, ring: list[int], in_ring: set[int]) -> None:
+    rw.AddBond(ring[0], ring[-1], Chem.BondType.SINGLE)
+    in_ring.update(ring)
+
+
 def _place_rings(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, in_ring: set[int]) -> list[tuple[str, int, int]]:
     """Rings close between the methyl of a branched carbon and a backbone carbon 3 (cyclopentane) or 4
     (cyclohexane) positions further, returns the rings placed as (kind, half, position)"""
@@ -360,14 +378,10 @@ def _place_rings(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, in_ring
         for h, half, p in ((h, half, p) for p in positions for h, half in enumerate(halves)):
             if placed == n_rings:
                 break
-            segment = half.segment(p, p + span)
-            if segment is None or p not in half.methyls:
+            ring = _ring_atoms(half, p, span)
+            if ring is None or in_ring & set(ring):
                 continue
-            ring = [half.methyls[p]] + segment
-            if in_ring & set(ring):
-                continue
-            rw.AddBond(half.methyls[p], segment[-1], Chem.BondType.SINGLE)
-            in_ring.update(ring)
+            _close_ring(rw, ring, in_ring)
             out.append(('ch' if span == 4 else 'cp', h, p))
             placed += 1
         if placed < n_rings:
@@ -389,10 +403,9 @@ def _can_take_group(rw: RWMol, idx: int) -> bool:
 
 
 def _can_take_double_bond(rw: RWMol, idx: int, in_ring: set[int]) -> bool:
-    atom = rw.GetAtomWithIdx(idx)
-    return idx not in in_ring and atom.GetDegree() < 4 and not any(
-        bond.GetBondType() == Chem.BondType.DOUBLE for bond in atom.GetBonds()) and not any(
-        nb.GetSymbol() == 'O' for nb in atom.GetNeighbors())
+    """Whether a backbone carbon can be part of a C=C double bond (not in a ring, not bonded to an O)"""
+    return idx not in in_ring and _can_take_group(rw, idx) and not any(
+        nb.GetSymbol() == 'O' for nb in rw.GetAtomWithIdx(idx).GetNeighbors())
 
 
 def _place_hydroxy(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain) -> list[tuple[int, int]]:
@@ -438,14 +451,12 @@ def _place_positioned(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, in
         return halves[half].positions[p]
 
     for kind, h, p in chain.rings:
-        segment = halves[h].segment(p, p + RING_SPANS[kind]) if h < len(halves) else None
-        if segment is None or p not in halves[h].methyls:
+        ring = _ring_atoms(halves[h], p, RING_SPANS[kind]) if h < len(halves) else None
+        if ring is None:
             raise ValueError(f'ring {kind}{_position(h, p)} does not fit into the chain {chain}')
-        ring = [halves[h].methyls[p]] + segment
         if in_ring & set(ring):
             raise ValueError(f'ring {kind}{_position(h, p)} overlaps another ring')
-        rw.AddBond(halves[h].methyls[p], segment[-1], Chem.BondType.SINGLE)
-        in_ring.update(ring)
+        _close_ring(rw, ring, in_ring)
     for element, sites, what in ((6, chain.methyls, 'methyl group'), (8, chain.hydroxy, 'hydroxyl group')):
         for h, p in sites:
             rw.AddBond(atom_at(h, p, what), rw.AddAtom(Chem.Atom(element)), Chem.BondType.SINGLE)
@@ -479,12 +490,6 @@ def _add_chain(rw: RWMol, chain: IsoprenoidChain, kind: str, in_ring: set[int]) 
     return halves, positioned
 
 
-def _add_placeholder(rw: RWMol, o: int, map_number: int) -> None:
-    fr = rw.AddAtom(Chem.Atom(87))
-    rw.GetAtomWithIdx(fr).SetAtomMapNum(map_number)
-    rw.AddBond(o, fr, Chem.BondType.SINGLE)
-
-
 def _add_polyol(rw: RWMol, polyol: str, map_number: int) -> list[int]:
     """Add glycerol, butanetriol or pentanetriol with a placeholder at the free O, returns the two O atoms the chains
     bond to"""
@@ -495,7 +500,7 @@ def _add_polyol(rw: RWMol, polyol: str, map_number: int) -> list[int]:
     for c in (c1, c2, c3):
         os.append(rw.AddAtom(Chem.Atom(8)))
         rw.AddBond(c, os[-1], Chem.BondType.SINGLE)
-    _add_placeholder(rw, os[0], map_number)
+    add_head_placeholder(rw, os[0], map_number)
     if polyol == 'glycerol':
         # sn-1 is free, chains at sn-3 (primary) and sn-2 (secondary)
         return [os[2], os[1]]
@@ -514,10 +519,8 @@ def _add_crosslink(rw: RWMol, chain_halves: list[list[_Half]], crosslink: CrossL
     backbone = chain_halves[c2][h2].positions.get(p2)
     if methyl is None or backbone is None:
         raise ValueError(f'the chains are too short for the cross-link (methyl of C{p1}, C{p2})')
-    for idx in (methyl, backbone):
-        atom = rw.GetAtomWithIdx(idx)
-        if atom.GetDegree() >= 4 or any(b.GetBondType() == Chem.BondType.DOUBLE for b in atom.GetBonds()):
-            raise ValueError(f'the cross-link (methyl of C{p1}, C{p2}) collides with a ring or double bond')
+    if not (_can_take_group(rw, methyl) and _can_take_group(rw, backbone)):
+        raise ValueError(f'the cross-link (methyl of C{p1}, C{p2}) collides with a ring or double bond')
     rw.AddBond(methyl, backbone, Chem.BondType.SINGLE)
     return methyl, backbone
 
@@ -565,7 +568,7 @@ def _assemble(spec: str) -> _Assembly:
                 o = rw.AddAtom(Chem.Atom(8))
                 rw.AddBond(half.head, o, Chem.BondType.SINGLE)
                 map_number += 1
-                _add_placeholder(rw, o, map_number)
+                add_head_placeholder(rw, o, map_number)
             elif anchor is not None:
                 polyol, k = anchor
                 rw.AddBond(half.head, polyols[polyol][k], Chem.BondType.SINGLE)
@@ -593,6 +596,9 @@ CORE_MODIFICATION_FALLBACK: dict[str, list[int]] = {'db': [2, 6, 10, 14]}
 _CORE_MODIFICATION_NAMES: dict[str, str] = {'OH': 'hydroxyl group', 'Me': 'methyl group', 'db': 'double bond'}
 
 
+# SIMPLIFY: re-implements the placement loops of _place_hydroxy / _place_double_bonds with its own site list; one
+#   _place(kind, candidates) for the branched positions and CORE_MODIFICATION_SITES (rebuild the chains with
+#   dataclasses.replace)
 def add_core_modifications(spec: str, double_bonds: int = 0, hydroxy: int = 0, methyls: int = 0) -> str:
     """Spec with modifications of the whole core at the sites of CORE_MODIFICATION_SITES (hydroxyl groups, then methyl
     groups, then double bonds) and all modifications at positions; raises ValueError if they do not fit"""
@@ -696,11 +702,8 @@ def attach_isoprenoid_chains(template: str, chains: list[IsoprenoidChain]) -> st
         rw.RemoveAtom(idx)
     mol = rw.GetMol()
     Chem.SanitizeMol(mol)
-    # rdkit writes O bonded to Fr as [O], which would keep no H once the placeholder is removed
-    return Chem.MolToSmiles(mol).replace('[O]', 'O')
+    return placeholder_smiles(mol)
 
 
 def isoprenoid_spec_smiles(spec: str) -> str:
-    # rdkit writes O bonded to Fr as [O], which would keep no H once the placeholder is removed (all O atoms with
-    # brackets are bonded to placeholders, the cores have no charges or radicals)
-    return Chem.MolToSmiles(isoprenoid_spec_mol(spec)).replace('[O]', 'O')
+    return placeholder_smiles(isoprenoid_spec_mol(spec))

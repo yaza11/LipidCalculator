@@ -24,6 +24,7 @@ from LipidCalculator.chemistry.mol_utils import has_explicit_hs
 
 logger = logging.getLogger(__name__)
 
+# SIMPLIFY: replace the DEBUG_* switches (which open figures and wait for a key press) and the plts arguments by logging
 DEBUG_SPLITTING = False
 DEBUG_IONS = False
 DEBUG_CHARGE_MOVEMENT = False
@@ -333,6 +334,8 @@ class Fragment:
             allow_charge_relocation=self.allow_charge_relocation,
         )
 
+    # SIMPLIFY: about 110 lines; the if-chain over the cleavage types duplicates CLEAVAGE_TYPE_TO_FINDER, use one {type:
+    #   (finder, cleaver)} table and move the charge relocation into its own function
     def _set_child_fragments(
             self, cleavage_types: list[CleavageType], max_recursion_depth: int
     ):
@@ -621,21 +624,19 @@ class FragmentTree:
         return fig
 
 
-def predict_ms2(
-        mol: Mol, adduct_type: str, **kwargs
-) -> list[Fragment]:
-    """Predict characteristic fragments for a given molecule with specified adduct type. """
+def _fragments(mol: Mol, adduct_type: str, charge_sign: str, **kwargs) -> list[Fragment]:
     tree = FragmentTree(mol, adduct_type=adduct_type, **kwargs)
-    frags = tree.get_all_fragments()
-    return _group_by_charge_sign(frags)['positive']
+    return _group_by_charge_sign(tree.get_all_fragments())[charge_sign]
 
 
-def predict_losses(
-        mol: Mol, adduct_type: str, **kwargs
-):
-    tree = FragmentTree(mol, adduct_type=adduct_type, **kwargs)
-    frags = tree.get_all_fragments()
-    return _group_by_charge_sign(frags)['neutral']
+def predict_ms2(mol: Mol, adduct_type: str, **kwargs) -> list[Fragment]:
+    """Predict characteristic fragments (positive ions) for a given molecule with specified adduct type"""
+    return _fragments(mol, adduct_type, 'positive', **kwargs)
+
+
+def predict_losses(mol: Mol, adduct_type: str, **kwargs) -> list[Fragment]:
+    """Predict the neutral losses for a given molecule with specified adduct type"""
+    return _fragments(mol, adduct_type, 'neutral', **kwargs)
 
 
     # plot_mol_with_indices([mol])

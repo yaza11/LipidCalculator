@@ -21,8 +21,10 @@ from dataclasses import dataclass, field
 from rdkit import Chem
 from rdkit.Chem import Mol
 
+from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES, ISOPRENE_CARBONS, TWO_BRIDGE_CORES, \
+    UNIT_BACKBONE, ChainLayout, CoreOptions, CrossLink, IsoprenoidChain, format_isoprenoid_spec
+
 POLYOLS: dict[int, str] = {3: 'glycerol', 4: 'butanetriol', 5: 'pentanetriol'}
-UNIT_BACKBONE: int = 4
 # position of the branched (methylated) carbons in a unit, counted from the head: C3, C7, C11, ...
 BRANCH_PHASE: int = 3
 
@@ -203,9 +205,6 @@ _ANCHOR_OXYGENS: dict[str, tuple[int, int]] = {'glycerol': (2, 1), 'butanetriol'
 def to_isoprenoid_spec(core: Core) -> str:
     """Spec of isoprenoid/cores.py (e.g. GDGT(40:0(cp7)_40:0(cp7'))) that builds the described core, the polyols in
     their order in the description where the core type allows it; raises NotRecognized"""
-    from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES, IsoprenoidChain, \
-        ChainLayout, CoreOptions, CrossLink, TWO_BRIDGE_CORES, format_isoprenoid_spec
-
     for core_type, layout in CORE_TYPES.items():
         if len(layout.polyols) != len(core.polyols) or len(layout.chains) != len(core.chains) \
                 or (layout.crosslink is None) != (not core.crosslinks) or len(core.crosslinks) > 1:
@@ -229,8 +228,7 @@ def to_isoprenoid_spec(core: Core) -> str:
                             crosslink = CrossLink(assignment[m[:2]] + (m[2],), assignment[b[:2]] + (b[2],))
                             if crosslink == layout.crosslink:
                                 crosslink = None
-                        chains = [_chain_block(core, chain_order[j], flips[j], IsoprenoidChain) for j in
-                                  range(len(chain_layouts))]
+                        chains = [_chain_block(core, chain_order[j], flips[j]) for j in range(len(chain_layouts))]
                         return format_isoprenoid_spec(core_type, chains, CoreOptions(crosslink, parallel))
     raise NotRecognized('no core type of isoprenoid/cores.py has this arrangement of polyols and chains')
 
@@ -260,7 +258,7 @@ def _assign(core: Core, chain_layouts, polyol_order, chain_order, flips) -> dict
     return out
 
 
-def _chain_block(core: Core, c: int, flip: bool, chain_block):
+def _chain_block(core: Core, c: int, flip: bool) -> IsoprenoidChain:
     chain = core.chains[c]
     halves = chain.halves[::-1] if flip else chain.halves
     rings, hydroxy, methyls, double_bonds = [], [], [], []
@@ -273,9 +271,9 @@ def _chain_block(core: Core, c: int, flip: bool, chain_block):
         hydroxy += [(h, p) for p in half.hydroxy]
         methyls += [(h, p) for p in half.methyls]
         double_bonds += [(h, p) for p in half.double_bonds]
-    n_carbons = sum(half.n_units for half in halves) * 5 + len(methyls)
-    return chain_block(n_carbons=n_carbons - len(methyls), n_double_bonds=len(double_bonds), rings=tuple(rings),
-                       hydroxy=tuple(hydroxy), methyls=tuple(methyls), double_bonds=tuple(double_bonds))
+    return IsoprenoidChain(n_carbons=sum(half.n_units for half in halves) * ISOPRENE_CARBONS,
+                           n_double_bonds=len(double_bonds), rings=tuple(rings), hydroxy=tuple(hydroxy),
+                           methyls=tuple(methyls), double_bonds=tuple(double_bonds))
 
 
 def recognize_smiles(smiles: str) -> str:

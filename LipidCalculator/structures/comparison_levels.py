@@ -301,6 +301,8 @@ def present_aspects(lipid) -> frozenset[str]:
     return frozenset(out | open_aspects(lipid))
 
 
+# SIMPLIFY: present_aspects is called in a double loop and recomputes features and open_aspects (open_aspects calls
+#   _isoprenoid_chains twice); compute them once
 def representative_aspects(lipid) -> dict[str, str]:
     """Aspects shown in the built structure that are only representative: left open by the name, or not established
     in the literature for the lipid's families (aspect -> reason)"""

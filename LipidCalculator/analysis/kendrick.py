@@ -79,6 +79,7 @@ def kmd_shift(change: str) -> float:
     return nominal_mass(change) - kendrick_mass(Composition(change).mass)
 
 
+# SIMPLIFY: the same formula properties are computed in databases/atlas.compound_row, see there
 def kmd_row(composition: Composition, **meta) -> dict:
     """Formula, masses and KMDs of the neutral (or permanently charged) lipid and its adducts"""
     charge = composition.charge

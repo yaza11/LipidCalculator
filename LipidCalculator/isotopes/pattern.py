@@ -10,8 +10,7 @@ from scipy.optimize import least_squares, OptimizeResult, minimize
 from LipidCalculator import Composition
 from LipidCalculator.chemistry.constants import m_e
 from LipidCalculator.isotopes.deltas import f_VPDB_C13, f_VSMOW_H2, ATOM2ISOS, DEFAULT_MASS_TOLERANCE, \
-    C13C12_to_delta13C, H2H1_to_delta2H, O17O16_to_delta17O, S34S32_to_delta34S, delta13C_to_f, delta2H_to_f, \
-    delta17O_to_f, delta34S_to_f
+    delta_to_fractions, ratio_to_delta
 from LipidCalculator.chemistry.adduct import Adduct
 from LipidCalculator.chemistry.isotope_data import isotope_properties as isotope_properties
 
@@ -87,28 +86,11 @@ class IsoTable:
 
     @staticmethod
     def _probs_from_delta(element_name, delta_value):
-        el_to_func = {
-            'C': delta13C_to_f,
-            'H': delta2H_to_f,
-            'O': delta17O_to_f,
-            'S': delta34S_to_f
-        }
-        assert element_name in el_to_func, f'delta values for element {element_name} not supported'
-        return el_to_func[element_name](delta_value)
+        return delta_to_fractions(element_name, delta_value)
 
     def _as_deltas(self):
         """Convert probabilities to delta values"""
-        el_to_f = {
-            'C': C13C12_to_delta13C,
-            'H': H2H1_to_delta2H,
-            'O': O17O16_to_delta17O,
-            'S': S34S32_to_delta34S
-        }
-
-        out = {}
-        for el, row in zip(self.atoms_in_table, self.ps_isospec):
-            out[el] = el_to_f[el](*row)
-        return out
+        return {el: ratio_to_delta(el, *row) for el, row in zip(self.atoms_in_table, self.ps_isospec)}
 
     def _renormalize(self):
         """Make sure probabilites for each atom add up to 1"""
@@ -404,19 +386,7 @@ class IsoPatternFit:
             return least_squares(pred, x0=deltas0, bounds=(-500, 500), ftol=3e-16, gtol=3e-16, xtol=3e-16)
 
     def as_deltas(self) -> dict:
-        el_to_f = {
-            'C': C13C12_to_delta13C,
-            'H': H2H1_to_delta2H,
-            'O': O17O16_to_delta17O,
-            'S': S34S32_to_delta34S
-        }
-
-        out = {}
-
-        for i, el in enumerate(self.atoms_fit):
-            ps = self.iso_table.ps_isospec[i]
-            out[el] = el_to_f[el](*ps)
-        return out
+        return {el: ratio_to_delta(el, *self.iso_table.ps_isospec[i]) for i, el in enumerate(self.atoms_fit)}
 
 
 def direct_predict_d13C(formula, iso_pattern: IsotopePattern | tuple, d2H: float = -200) -> float:

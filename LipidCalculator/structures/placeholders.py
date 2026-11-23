@@ -47,6 +47,19 @@ def chain_in_piece(mol, placeholder_idx: int) -> tuple[int, int]:
     return len(carbons), n_double_bonds
 
 
+def add_head_placeholder(rw: Chem.RWMol, o: int, map_number: int) -> None:
+    """Bond a head group placeholder (Fr, marked by the atom map number) to the O atom with index o"""
+    fr = rw.AddAtom(Chem.Atom(87))
+    rw.GetAtomWithIdx(fr).SetAtomMapNum(map_number)
+    rw.AddBond(o, fr, Chem.BondType.SINGLE)
+
+
+def placeholder_smiles(mol: Mol) -> str:
+    """SMILES of a molecule with head group placeholders: rdkit writes the O bonded to Fr as [O], which would keep no H
+    once the placeholder is removed (only for molecules without charged or radical O atoms)"""
+    return Chem.MolToSmiles(mol).replace('[O]', 'O')
+
+
 def remove_placeholder_atoms(mol: Mol) -> Mol:
     """Remove atoms that are being used as placeholders."""
     edmol: Chem.EditableMol = Chem.EditableMol(mol)

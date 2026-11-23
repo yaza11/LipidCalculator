@@ -1,7 +1,7 @@
 from rdkit import Chem
 from rdkit.Chem import Mol, Atom, AddHs, BondType
 
-from LipidCalculator.ms2.fragmentation.common import SUPPORTED_HETEROATOMS
+from LipidCalculator.ms2.fragmentation.common import SUPPORTED_HETEROATOMS, two_fragments
 from LipidCalculator.drawing.plotting import plot_mol_with_indices
 from LipidCalculator.chemistry.mol_utils import has_explicit_hs
 
@@ -62,13 +62,8 @@ def cleave_inductive(
     if plts:
         plot_mol_with_indices([rw_mol])
 
-    # Sanitize before fragmenting
     Chem.SanitizeMol(rw_mol)
-
-    # Get fragments as separate Mols
-    frags = Chem.GetMolFrags(rw_mol, asMols=True, sanitizeFrags=True)
-    assert len(frags) == 2
-    return [AddHs(f) for f in frags]
+    return two_fragments(rw_mol)
 
 
 if __name__ == "__main__":

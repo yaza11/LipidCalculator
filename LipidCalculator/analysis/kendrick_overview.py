@@ -280,6 +280,7 @@ def _cluster_series(measured: pd.DataFrame) -> list[tuple[pd.Series, object, str
     return series
 
 
+# SIMPLIFY: about 100 lines with a nested helper; split it per panel
 def plot_overview(classes: pd.DataFrame, archlips: pd.DataFrame, path: str,
                   measured: pd.DataFrame | None = None, bitumen: pd.DataFrame | None = None,
                   tgs: pd.DataFrame | None = None, base: str = 'CH2', polar: bool = False) -> None:

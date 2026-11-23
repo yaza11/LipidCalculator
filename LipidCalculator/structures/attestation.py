@@ -54,6 +54,8 @@ AssemblyPath = tuple[str, tuple[str, ...], tuple, tuple[int, int, int]]
 # ---------------------------------------------------------------------------------------------------------------------
 # lipids -> paths
 # ---------------------------------------------------------------------------------------------------------------------
+# SIMPLIFY: sum composition / sphingoid split written three times: here, assembly._fatty_sums and
+#   atlas._species_fallback; one helper in structures/core_variants.py
 def _sum_value(core: str, sites, chains: tuple[str, ...]) -> tuple[str, ...] | None:
     """The sum composition of chains given per site, as the sum step of the tree writes it (see assembly._fatty_sums),
     None if it has no such value (lyso lipids: an empty site)"""
@@ -75,6 +77,8 @@ def _sum_value(core: str, sites, chains: tuple[str, ...]) -> tuple[str, ...] | N
     return (str(Chain(carbons, double_bonds, hydroxy=hydroxy)),)
 
 
+# SIMPLIFY: the lipid -> steps logic is written twice: here and AssemblyRules.steps (isoprenoid spec, presets, template
+#   chains); one AssemblyRules.path(lipid, mode) that both use (also for AttestedRules.contains)
 def assembly_path(rules: AssemblyRules, lipid) -> AssemblyPath | str:
     """The path of the lipid in the tree of the rules, or the reason why it has none"""
     from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, isoprenoid_spec
@@ -328,6 +332,8 @@ class AttestedRules(AssemblyRules):
             return replace(super().lipid(replace(a, chains=(core,))), isomer=isomer)
         return super().lipid(a)
 
+    # SIMPLIFY: same recursion as AssemblyRules.walk and AssemblyRules.count; one _complete_assemblies(a) generator to
+    #   map over
     def paths(self, a: Assembly = Assembly()) -> Iterator[AssemblyPath]:
         """The attested paths below a (as walk, without building the lipids)"""
         options = self.options(a)

@@ -15,6 +15,10 @@ ATOMIC_MASSES: list[float] = [Composition(el).mass for el in ELEMENTS]
 logger = logging.getLogger(__name__)
 
 
+# SIMPLIFY: the precursor rows (DBE, Lewis, Senior, exclusive elements, ratios, exclusion cuts) are built again in
+#   precursor_fragments._Model / joint_search; rebuild this on _Model with shared add_precursor_rules and
+#   add_exclusion_cut helpers, move gui/formula.py to precursor_fragments.find_precursor_candidates and drop the legacy
+#   bounds in element_bounds.py (about 300 lines less)
 def solve_formula_milp(
         target_mass: float,
         element_masses: list[float],

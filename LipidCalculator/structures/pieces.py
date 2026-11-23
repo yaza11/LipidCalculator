@@ -112,6 +112,8 @@ def _implicit_chains() -> dict[tuple[str, str], tuple[int, int]]:
 
 
 # carbons of chains contained in the pieces for the chain placeholders, e.g. ('CER', 'Rb'): (5, 1)
+# SIMPLIFY: computed for every piece at import, only gui/ipl.py asks whether a piece has a chain site:
+#   bool(chain_placeholders(piece_smiles(p)))
 CHAINS_IN_PIECES: dict[tuple[str, str], tuple[int, int]] = _implicit_chains()
 
 # cores for which isoprenoid chains are specified in isoprene units instead of carbon atoms (e.g. MK(7:7))

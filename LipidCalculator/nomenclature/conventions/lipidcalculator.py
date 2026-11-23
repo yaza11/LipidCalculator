@@ -13,6 +13,10 @@ from LipidCalculator.structures.pieces import (
 from LipidCalculator.structures.lipid import Lipid, NotSupported
 
 # index: number of double bonds, e.g. 2 --> 'Di'
+# SIMPLIFY: the modification prefix [<n>-uns-][Homo-<n>Me-][<n>OH-] is written and parsed in four places (here,
+#   archlips._count / _modification_prefix, explorer/trees._prefix_key; the words twice: UNSATURATION_PREFIXES and
+#   archlips.UNSATURATION_PREFIX); one module with format_prefix / parse_prefix. The chain pattern _CHAINS is one of
+#   four copies (lipidmaps.CHAIN / GLYCERO_CHAIN, piece_list._CHAIN), they belong next to Chain in structures/chains.py
 UNSATURATION_PREFIXES: list[str] = [''] + sorted(UNSATURATION, key=UNSATURATION.get)
 _CHAINS = re.compile(r'\d+:\d+(?:;[^/ ]+)*(?:/\d+:\d+(?:;[^/ ]+)*)*')
 

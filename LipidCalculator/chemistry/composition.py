@@ -64,6 +64,8 @@ def remove_charge(formula: str) -> str:
     return formula.strip('+-')
 
 
+# SIMPLIFY: lexer + eval could be a regex tokenizer (moderate payoff, needs care: the expression rules are tested in
+#   tests/test_expressions.py)
 def lexer(s: str) -> str:
     """
     Turn a sum formula into an algebraic expression by adding + and *
@@ -538,6 +540,7 @@ class Composition:
         return self.__class__(self.composition.copy())
 
 
+# SIMPLIFY: repeats the element order of Composition.formula; one function
 def hill_formula(composition: Composition | dict[str, int] | str, with_charge: bool = False) -> str:
     """
     Formula in Hill notation (C, H, then alphabetical; without C alphabetical), e.g. C5H15NO4P. with_charge: the

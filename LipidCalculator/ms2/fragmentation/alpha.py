@@ -2,11 +2,13 @@
 from rdkit import Chem
 from rdkit.Chem import Mol, Atom, AddHs
 
-from LipidCalculator.ms2.fragmentation.common import SUPPORTED_HETEROATOMS
+from LipidCalculator.ms2.fragmentation.common import SUPPORTED_HETEROATOMS, two_fragments
 from LipidCalculator.drawing.plotting import plot_mol_with_indices
 from LipidCalculator.chemistry.mol_utils import bump_bond_order, has_explicit_hs
 
 
+# SIMPLIFY: alpha.py, inductive.py and sigma.py could be one mechanisms.py with the same parameter names; the plts
+#   arguments and __main__ demos can go
 def find_alpha_cleavage_positions(mol: Chem.Mol) -> list[tuple[int, int]]:
     # need heteroatom with radical and charge
     # need alpha carbon next to it
@@ -74,11 +76,7 @@ def cleave_alpha(
     bump_bond_order(rw_mol, atom_alpha_carbon_idx, atom_charged_radical_idx)
 
     Chem.SanitizeMol(rw_mol)
-    # rw_mol = Chem.AddHs(rw_mol)
-    # Get fragments as separate Mols
-    frags = Chem.GetMolFrags(rw_mol, asMols=True, sanitizeFrags=True)
-    assert len(frags) == 2
-    return [AddHs(f) for f in frags]
+    return two_fragments(rw_mol)
 
 
 if __name__ == "__main__":

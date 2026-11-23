@@ -19,6 +19,7 @@ from functools import lru_cache
 
 from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, isoprenoid_spec_mol, \
     isoprenoid_spec_smiles
+from LipidCalculator.structures.placeholders import add_head_placeholder, placeholder_smiles
 
 PATH_TABLE: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data',
                                'archlips_cores.json')
@@ -90,13 +91,10 @@ def _placeholders_at_primary_oh(smiles: str) -> str:
                    and a.GetNeighbors()[0].GetSymbol() == 'C' and a.GetNeighbors()[0].GetTotalNumHs() == 2]
     primary_ohs.sort(key=lambda o: (not is_polyol_oh(o), o.GetIdx()))
     for k, o in enumerate(primary_ohs, 1):
-        fr = mol.AddAtom(Chem.Atom(87))
-        mol.GetAtomWithIdx(fr).SetAtomMapNum(k)
-        mol.AddBond(o.GetIdx(), fr, Chem.BondType.SINGLE)
+        add_head_placeholder(mol, o.GetIdx(), k)
     out = mol.GetMol()
     Chem.SanitizeMol(out)
-    # rdkit writes O bonded to Fr as [O], which would keep no H once the placeholder is removed
-    return Chem.MolToSmiles(out).replace('[O]', 'O')
+    return placeholder_smiles(out)
 
 
 def smiles_to_isoprenoid_spec(smiles: str) -> str:
@@ -114,6 +112,8 @@ def smiles_to_isoprenoid_spec(smiles: str) -> str:
     return spec if rebuilt == _canonical(Chem.MolFromSmiles(smiles)) else smiles
 
 
+# SIMPLIFY: one-off importer (with smiles_to_isoprenoid_spec and isoprenoid/recognize.py, which only it uses); could
+#   move to scripts/
 def build_table(path_msp: str, path_out: str = PATH_TABLE) -> dict[str, str]:
     """Collect the head-group-free tetraether cores of an ArchLips msp library as specs of isoprenoid/cores.py (SMILES
     for those that cannot be built from isoprene units)"""

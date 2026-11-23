@@ -1,6 +1,8 @@
 from itertools import product
 
 
+# SIMPLIFY: compares all pairs and starts over after each merge; sort by m/z and merge neighbours in one pass (mz_tol is
+#   a float, not an int). Only used by isotopes/pattern.py
 def recursively_merge_peaks_to_resolution(mzs, intensities, mz_tol: int = None, resolution: int = None) -> tuple[
     list, list]:
     assert (tol_is_abs := (mz_tol is not None)) ^ (resolution is not None)

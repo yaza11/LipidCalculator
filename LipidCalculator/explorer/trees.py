@@ -181,6 +181,7 @@ def _archlips_family(name: str) -> tuple[str, str, str] | None:
     return m['family'], prefix or 'unmodified', m['rings']
 
 
+# SIMPLIFY: parses the modification prefix a third time, see nomenclature/conventions/lipidcalculator.py
 def _prefix_key(prefix: str) -> tuple[int, int, int]:
     """Order of the modification prefixes of ArchLips names: hydroxyl groups, double bonds, methyl groups"""
     from LipidCalculator.structures.isoprenoid.archlips_cores import UNSATURATION

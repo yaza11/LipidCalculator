@@ -28,6 +28,8 @@ MSDIAL_LYSO: set[str] = set(vocabulary.lyso_classes().values())
 MSDIAL_SPHINGO: dict[str, list[str]] = vocabulary.class_heads('sphingoid')
 # class with one or two chains on a fixed skeleton -> core
 MSDIAL_ACYL: dict[str, str] = vocabulary.skeleton_classes()
+# SIMPLIFY: chain patterns in four copies (here, GLYCERO_CHAIN, piece_list._CHAIN, lipidcalculator._CHAINS), move them
+#   next to Chain in structures/chains.py
 CHAIN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O))*'
 # positions (and geometry) of double bonds after a chain, e.g. 20:5(5Z,8Z,11Z,14Z,17Z)
 DOUBLE_BOND_POSITIONS = re.compile(r'(\d+:\d+)\((?:\d+[EZ]?,)*\d+[EZ]?\)')
@@ -62,6 +64,8 @@ def _read_chain(chain: str) -> Chain:
         raise NotSupported(str(e)) from None
 
 
+# SIMPLIFY: about 100 lines for four grammars; split into _parse_glycero / _parse_sphingo / _parse_skeleton /
+#   _parse_sterol with a dict dispatch
 def parse(name: str) -> Lipid:
     """
     parse a name into building blocks a and return a Lipid instance

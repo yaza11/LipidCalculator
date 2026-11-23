@@ -43,6 +43,8 @@ TETRAETHER_PIECE = re.compile(r'(?P<family>' + '|'.join(TETRAETHER_FAMILIES) + r
 ARCHAEOL_CHAINS: str = '20:0_20:0'
 
 
+# SIMPLIFY: modification prefix parsed / written here and in lipidcalculator.py and explorer/trees._prefix_key, see the
+#   note there
 def _count(prefix: str | None, default: int = 1) -> int:
     """'2OH-' --> 2, 'OH-' --> 1, 'Homo-2Me-' --> 2, None --> 0"""
     if not prefix:

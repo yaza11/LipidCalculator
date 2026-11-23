@@ -589,6 +589,8 @@ class _Model:
         return result
 
 
+# SIMPLIFY: about 170 lines; split into precursor, peaks, differences and enumeration helpers; the candidate sort key is
+#   the same as in rank_candidates
 def joint_search(
         mz: float,
         adduct: str | Adduct,

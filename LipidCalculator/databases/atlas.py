@@ -1,6 +1,7 @@
 """
 Create an SQLite database (atlas) that contains IPL compounds with the following information
-- names in different conventions (standard, pieces, blocks, ArchLips, LIPID MAPS, trivial, if applicable)
+- names in different conventions (standard, piece list, LipidCalculator, ArchLips, LIPID MAPS, trivial, if
+  applicable)
 - mass
 - formula (and element counts)
 - properties: DBE, AI, AI_mod, Kendrick mass, Kendrick mass defect
@@ -28,7 +29,7 @@ Combinations that cannot be built (e.g. hydroxyl group on a fully unsaturated ch
 
 TABLES
 ======
-- compounds: one row per compound (name_pieces is unique), sources/ references summarize the library matches
+- compounds: one row per compound (name_piece_list is unique), sources/ references summarize the library matches
 - library_entries: the entries of the reference library that match a compound (by name or InChIKey connectivity)
 - library_matches: compound_id, library_id and the kind of match:
     'inchikey'              same InChIKey connectivity block (first 14 characters, stereochemistry ignored)
@@ -62,7 +63,6 @@ import warnings
 from collections import Counter, defaultdict
 from functools import lru_cache
 from datetime import datetime
-from typing import Iterator
 
 from rdkit import Chem, RDLogger
 from tqdm import tqdm
@@ -87,16 +87,10 @@ NAME_CONVENTIONS: tuple[str, ...] = ('standard', 'piece_list', 'lipidcalculator'
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# combinations
-# ---------------------------------------------------------------------------------------------------------------------
-def iter_lipids(rules: AssemblyRules | None = None) -> Iterator[tuple[str, Lipid]]:
-    """(category, lipid) of all combinations that the rules allow (assembly_rules.json, see assembly.py)"""
-    yield from (rules or AssemblyRules.load()).walk()
-
-
-# ---------------------------------------------------------------------------------------------------------------------
 # compound properties
 # ---------------------------------------------------------------------------------------------------------------------
+# SIMPLIFY: logger silencing repeated in attestation._init_worker, kendrick_overview.write_kmd_overview and tests; one
+#   helper (and one worker-count default instead of the copies here and in attestation.build_attestation)
 def _quiet() -> None:
     """Silence RDKit and the warnings of the IPL generation (also in the worker processes)"""
     RDLogger.DisableLog('rdApp.*')
@@ -124,6 +118,8 @@ def aromaticity_index(c: Counter, modified: bool = False) -> float:
     return round(numerator / denominator, 4) if numerator > 0 and denominator > 0 else 0.
 
 
+# SIMPLIFY: DBE, Kendrick mass and KMD are computed here and again in analysis/kendrick.kmd_row; one
+#   formula_properties(composition) (with aromaticity_index)
 def compound_row(category: str, lipid: Lipid) -> dict:
     """All properties of the lipid for the compounds table"""
     try:
@@ -218,7 +214,7 @@ SCHEMA: str = f"""
 CREATE TABLE IF NOT EXISTS compounds (
     id INTEGER PRIMARY KEY,
     {', '.join(f'{k} {v}' for k, v in COMPOUND_COLUMNS.items())},
-    UNIQUE (name_pieces)
+    UNIQUE (name_piece_list)
 );
 CREATE INDEX IF NOT EXISTS idx_compounds_mass ON compounds (mass);
 CREATE INDEX IF NOT EXISTS idx_compounds_formula ON compounds (formula);
@@ -280,9 +276,9 @@ def build_compounds(con: sqlite3.Connection, rules: AssemblyRules, n_workers: in
                        batch_size: int = 2000) -> None:
     """Build all combinations that are not in the database yet and write them"""
     from LipidCalculator.nomenclature.conventions import piece_list
-    done = {r[0] for r in con.execute('SELECT name_pieces FROM compounds UNION SELECT pieces FROM failures')}
+    done = {r[0] for r in con.execute('SELECT name_piece_list FROM compounds UNION SELECT pieces FROM failures')}
     jobs = {}
-    for cat, lipid in iter_lipids(rules):  # pieces are canonical (Lipid), so equal lipids have the same name
+    for cat, lipid in rules.walk():  # pieces are canonical (Lipid), so equal lipids have the same name
         if (key := piece_list.format(lipid)) not in done:
             jobs.setdefault(key, (cat, lipid))
     jobs = list(jobs.values())
@@ -398,6 +394,9 @@ def tetraether_class(heads: str | None) -> tuple[str, str, str | None] | None:
     return None
 
 
+# SIMPLIFY: four jobs (matching, Goslin names, three-pass class inference, database writes) that pass data through
+#   private keys (_lipid_class, _heads) of the update dicts; split into annotate / infer_classes / write, the class
+#   inference (_backbone, TETRAETHER_CLASSES, _head_type, tetraether_class) could move to databases/lmsd.py
 def match_lmsd(con: sqlite3.Connection, lmsd: LMSD) -> None:
     """(Re)write lmsd_entries and lmsd_matches and the LIPID MAPS columns of the compounds: the names in shorthand
     notation, the classification of the matched LMSD records (by structure, otherwise by sum composition, otherwise

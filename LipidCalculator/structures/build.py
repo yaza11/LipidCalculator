@@ -62,6 +62,8 @@ def _show(mol: Mol) -> None:
     plt.show()
 
 
+# SIMPLIFY: supports index, symbol and interactive input, build_lipid only passes global indices; shrinks to a few lines
+#   once the interactive builder (get_bonds_interactively, interactively_build_molecule) moves to scripts/
 def _combine_molecules_at_positions(
         mols_or_combo: Iterable[Mol] | Mol,
         bond_positions: Iterable[tuple[int | str, int | str]]
@@ -191,6 +193,7 @@ def piece_group(name: str) -> str | None:
     return 'core lipids' if is_isoprenoid_spec(name) or is_archlips_core(name) else None
 
 
+# SIMPLIFY: only reachable from __main__ (with interactively_build_molecule); move both to scripts/
 def get_bonds_interactively(mols: Iterable[Mol]) -> list[tuple[int, int]]:
     """Draw a molecule with atom indices and ask for bonds between indices"""
     from LipidCalculator.drawing.plotting import plot_mol_with_indices
@@ -220,6 +223,8 @@ def _assert_no_peroxide(mol: Mol, names: list[str]) -> None:
                          f'through (the core provides it)')
 
 
+# SIMPLIFY: about 150 lines; split into _load_pieces, _chain_sites (targets, corrections, order), _bond_heads,
+#   _bond_chains and _tag_pieces. plts and idx_plt are never set by any caller
 def build_lipid(
         names: Iterable[str],
         split_chain: bool = True,

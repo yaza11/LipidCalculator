@@ -532,6 +532,7 @@ class AssemblyRules:
         return Lipid(a.heads, core, chains, core_chains=core_chains, core_double_bonds=db, core_hydroxy=oh,
                      core_methyls=me)
 
+    # SIMPLIFY: walk, count and AttestedRules.paths repeat the same recursion; one _complete_assemblies(a) generator
     def walk(self, a: Assembly = Assembly()) -> Iterator[tuple[str, 'Lipid']]:
         """(category, lipid) of all complete assemblies below a"""
         options = self.options(a)
@@ -597,6 +598,7 @@ class AssemblyRules:
         return all(v is END or v == (0, 0, 0) for v in values)
 
 
+# SIMPLIFY: sum composition / sphingoid split also in attestation._sum_value and atlas._species_fallback, see there
 @lru_cache(maxsize=None)
 def _fatty_sums(core: str, sites: tuple[ChainSite, ...], rule: ChainRule) -> tuple[tuple[str, ...], ...]:
     """Sum compositions of all chain sites (each chain within the rule), at least the double bonds of the pieces; the

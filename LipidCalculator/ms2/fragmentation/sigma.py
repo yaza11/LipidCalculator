@@ -3,7 +3,7 @@ from rdkit import Chem
 from rdkit.Chem import Mol, Atom, AddHs, BondType
 from rdkit.Chem.Descriptors import ExactMolWt
 
-from LipidCalculator.ms2.fragmentation.common import post_cleavage_fill_radicals_with_h
+from LipidCalculator.ms2.fragmentation.common import post_cleavage_fill_radicals_with_h, two_fragments
 from LipidCalculator.drawing.plotting import plot_mol_with_indices, plot_mol
 from LipidCalculator.chemistry.mol_utils import has_explicit_hs, add_one_h_for_atom
 
@@ -48,10 +48,7 @@ def cleave_sigma(
     if plts:
         plot_mol_with_indices([rw_mol])
 
-    # Get fragments as separate Mols
-    frags = Chem.GetMolFrags(rw_mol, asMols=True, sanitizeFrags=True)
-    assert len(frags) == 2
-    return [AddHs(f) for f in frags]
+    return two_fragments(rw_mol)
 
 
 if __name__ == "__main__":

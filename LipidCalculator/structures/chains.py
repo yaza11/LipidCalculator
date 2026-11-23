@@ -40,6 +40,20 @@ def is_chain(name: str) -> bool:
     return CHAIN_RE.fullmatch(name) is not None
 
 
+def _n_hydroxy(part: str) -> int | None:
+    """Hydroxyl groups without position in building block notation: O, 2O"""
+    m = _UNSPECIFIED_HYDROXY.fullmatch(part)
+    return None if m is None else int(m.group(1) or 1)
+
+
+def _n_hydroxy_lipidmaps(part: str) -> int | None:
+    """Hydroxyl groups without position in LIPID MAPS (O, O2) or MS-DIAL (2O) notation"""
+    m = _UNSPECIFIED_HYDROXY_LIPIDMAPS.fullmatch(part)
+    if m is None or (m.group(1) and m.group(2)):
+        return None
+    return int(m.group(1) or m.group(2) or 1)
+
+
 def _hydroxy_suffix(n: int, lipidmaps: bool = False) -> str:
     if n <= 1:
         return ';O' * n
@@ -64,31 +78,26 @@ class Chain:
     @classmethod
     def parse(cls, name: str) -> 'Chain':
         """Chain in building block notation, e.g. 'C18:1;(2OH)', 'C24:0;2O', raises ValueError otherwise"""
-        match = CHAIN_RE.fullmatch(name)
-        if match is None:
-            raise ValueError(f'{name} is not a valid chain (e.g. C18:1, C16:0;(2OH), C24:0;O)')
-        positions, n_unspecified = [], 0
-        for part in match.group(3).split(';')[1:]:
-            if m := _POSITIONED_HYDROXY.fullmatch(part):
-                positions.append(int(m.group(1)))
-            elif m := _UNSPECIFIED_HYDROXY.fullmatch(part):
-                n_unspecified += int(m.group(1) or 1)
-            else:
-                raise ValueError(f'unknown chain modification {part}')
-        return cls(int(match.group(1)), int(match.group(2)), tuple(positions), n_unspecified)
+        return cls._parse(name, CHAIN_RE, _n_hydroxy, 'C18:1, C16:0;(2OH), C24:0;O')
 
     @classmethod
     def from_lipidmaps(cls, name: str) -> 'Chain':
         """Chain in LIPID MAPS (18:1;O2) or MS-DIAL (18:1;2O) notation, raises ValueError otherwise"""
-        match = _LIPIDMAPS_RE.fullmatch(name)
+        return cls._parse(name, _LIPIDMAPS_RE, _n_hydroxy_lipidmaps, '18:1, 16:0;(2OH), 24:0;O2')
+
+    @classmethod
+    def _parse(cls, name: str, pattern: re.Pattern, n_hydroxy, examples: str) -> 'Chain':
+        """Carbons, double bonds and the modifications after ';': hydroxyl groups with position, e.g. (2OH), or
+        without, counted by n_hydroxy (None if the modification is not a hydroxyl group without position)"""
+        match = pattern.fullmatch(name)
         if match is None:
-            raise ValueError(f'{name} is not a valid chain (e.g. 18:1, 16:0;(2OH), 24:0;O2)')
+            raise ValueError(f'{name} is not a valid chain (e.g. {examples})')
         positions, n_unspecified = [], 0
         for part in match.group(3).split(';')[1:]:
             if m := _POSITIONED_HYDROXY.fullmatch(part):
                 positions.append(int(m.group(1)))
-            elif (m := _UNSPECIFIED_HYDROXY_LIPIDMAPS.fullmatch(part)) and not (m.group(1) and m.group(2)):
-                n_unspecified += int(m.group(1) or m.group(2) or 1)
+            elif (n := n_hydroxy(part)) is not None:
+                n_unspecified += n
             else:
                 raise ValueError(f'unknown chain modification {part}')
         return cls(int(match.group(1)), int(match.group(2)), tuple(positions), n_unspecified)
