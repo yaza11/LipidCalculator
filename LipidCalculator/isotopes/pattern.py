@@ -7,10 +7,10 @@ from IsoSpecPy import ParseFormula, IsoDistribution, IsoTotalProb
 from matplotlib import pyplot as plt
 from scipy.optimize import least_squares, OptimizeResult, minimize
 
-from LipidCalculator import CompoundDict
+from LipidCalculator import Composition
 from LipidCalculator.chemistry.constants import m_e
-from LipidCalculator.isotopes.deltas import f_VPDB_C13, f_VSMOV_H2, ATOM2ISOS, DEFAULT_MASS_TOLERANCE, \
-    C13C12to_delta13C, H2H1to_delta13C, O17O16to_delta17O, S34S32to_delta34S, delta13C_to_f, delta2H_to_f, \
+from LipidCalculator.isotopes.deltas import f_VPDB_C13, f_VSMOW_H2, ATOM2ISOS, DEFAULT_MASS_TOLERANCE, \
+    C13C12_to_delta13C, H2H1_to_delta2H, O17O16_to_delta17O, S34S32_to_delta34S, delta13C_to_f, delta2H_to_f, \
     delta17O_to_f, delta34S_to_f
 from LipidCalculator.chemistry.adduct import Adduct
 from LipidCalculator.chemistry.isotope_data import isotope_properties as isotope_properties
@@ -99,10 +99,10 @@ class IsoTable:
     def _as_deltas(self):
         """Convert probabilities to delta values"""
         el_to_f = {
-            'C': C13C12to_delta13C,
-            'H': H2H1to_delta13C,
-            'O': O17O16to_delta17O,
-            'S': S34S32to_delta34S
+            'C': C13C12_to_delta13C,
+            'H': H2H1_to_delta2H,
+            'O': O17O16_to_delta17O,
+            'S': S34S32_to_delta34S
         }
 
         out = {}
@@ -184,7 +184,7 @@ class IsotopePattern:
     @classmethod
     def from_formula(
             cls,
-            formula: str | CompoundDict | dict[str, int],
+            formula: str | Composition | dict[str, int],
             adduct: str | Adduct = None,
             mass_accuracy: float = None,
             mass_resolution: int = None,
@@ -195,17 +195,17 @@ class IsotopePattern:
         ion C5H15NO4P+), of the ion (m/z). With merge_method 'weighted_average', isotopologues closer than mass_accuracy
         (Da) or the mass resolution are merged.
         """
-        if isinstance(formula, CompoundDict):
+        if isinstance(formula, Composition):
             formula = formula.copy()
         else:
-            formula: CompoundDict = CompoundDict(formula)
+            formula: Composition = Composition(formula)
         if adduct is not None:
             # multiply formula by multiplicity and add adduct elements
             adduct: Adduct = adduct if isinstance(adduct, Adduct) else Adduct(adduct)
-            formula: CompoundDict = adduct.ion_composition(formula)
+            formula: Composition = adduct.ion_composition(formula)
         charge = formula.charge
 
-        ms1 = IsoTotalProb(formula=CompoundDict(formula.atoms).formula, prob_to_cover=.9999)
+        ms1 = IsoTotalProb(formula=Composition(formula.atoms).formula, prob_to_cover=.9999)
         # shift/scale masses according to the charge (removed or added electrons)
         masses = list(ms1.masses)
         if charge:
@@ -362,7 +362,7 @@ class IsoPatternFit:
         iso_probabilities = [self.iso_table.dataframe.loc[el, ['p0', 'p1']].to_list() for el in self.atoms_fit]
         iso_masses = [self.iso_table.dataframe.loc[el, ['m0', 'm1']].to_list() for el in self.atoms_fit]
         predicted_pattern: IsoDistribution = isospec.IsoTotalProb(
-            formula=CompoundDict(self.atoms_fixed).formula,
+            formula=Composition(self.atoms_fixed).formula,
             prob_to_cover=.999,
             atomCounts=self.atom_counts,
             isotopeProbabilities=iso_probabilities,
@@ -405,10 +405,10 @@ class IsoPatternFit:
 
     def as_deltas(self) -> dict:
         el_to_f = {
-            'C': C13C12to_delta13C,
-            'H': H2H1to_delta13C,
-            'O': O17O16to_delta17O,
-            'S': S34S32to_delta34S
+            'C': C13C12_to_delta13C,
+            'H': H2H1_to_delta2H,
+            'O': O17O16_to_delta17O,
+            'S': S34S32_to_delta34S
         }
 
         out = {}
@@ -432,7 +432,7 @@ def direct_predict_d13C(formula, iso_pattern: IsotopePattern | tuple, d2H: float
     else:
         assert len(iso_pattern) == 2
         I0, I1 = iso_pattern
-    f_H = f_VSMOV_H2 * (d2H / 1000 + 1)
+    f_H = f_VSMOW_H2 * (d2H / 1000 + 1)
     # note: in equation in manuscript we are not dividing by 1 + f_H but this
     # changes the H contribution only by a factor of .9999 (assuming d2H = -200)
     contribution_H = f_H * nH  # / (1 + f_H)

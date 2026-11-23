@@ -16,7 +16,7 @@ def optional_copy_rwmol(mol: Mol, copy: bool) -> Mol:
     return Chem.RWMol(mol_new)
 
 
-def check_hs_treated_as_neighbors(mol) -> bool:
+def has_explicit_hs(mol) -> bool:
     """Check that AddHs was called on molecule"""
     mol.UpdatePropertyCache(strict=False)
     no_hs = [(at.GetNumExplicitHs() + at.GetNumImplicitHs() == 0) for at in mol.GetAtoms()]
@@ -31,7 +31,7 @@ def get_num_hs(atom: Atom) -> int:
 
 
 def add_one_h_for_atom(mol: Mol, idx: int, copy: bool = True) -> tuple[Mol, int]:
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
     rw_mol = optional_copy_rwmol(mol, copy=copy)
 
     at = Atom(1)
@@ -42,7 +42,7 @@ def add_one_h_for_atom(mol: Mol, idx: int, copy: bool = True) -> tuple[Mol, int]
     return rw_mol.GetMol(), h_idx
 
 
-def add_indices(mol: Mol):
+def label_atom_indices(mol: Mol):
     """Label atoms in a molecule with their index"""
     # from https://www.rdkit.org/docs/Cookbook.html
     for i, atom in enumerate(mol.GetAtoms()):
@@ -58,7 +58,7 @@ def mol_from_str(mol: str) -> Mol:
     return mol
 
 
-def get_combined(mols: Iterable[Mol]) -> Mol:
+def combine_mols(mols: Iterable[Mol]) -> Mol:
     """Turn multiple molecules into a single one. This does not add bonds between fragments."""
     if len(mols) == 0:
         return Mol()

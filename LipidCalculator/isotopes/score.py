@@ -35,7 +35,7 @@ from functools import lru_cache
 import numpy as np
 from scipy.special import log_ndtr
 
-from LipidCalculator import Adduct, CompoundDict
+from LipidCalculator import Adduct, Composition
 from LipidCalculator.chemistry.composition import hill_formula
 from LipidCalculator.isotopes.pattern import IsotopePattern
 
@@ -61,7 +61,7 @@ def _merged_pattern(ion_formula: str, resolution: int | None) -> tuple[tuple[flo
 
 
 def theoretical_pattern(
-        formula: str | CompoundDict | dict[str, int],
+        formula: str | Composition | dict[str, int],
         adduct: str | Adduct | None = None,
         resolution: int | None = DEFAULT_RESOLUTION
 ) -> IsotopePattern:
@@ -70,7 +70,7 @@ def theoretical_pattern(
     or of a charged formula (e.g. C5H15NO4P+) without adduct, merged at the resolution (None: isotopic fine
     structure). Cached by the ion formula.
     """
-    ion = formula.copy() if isinstance(formula, CompoundDict) else CompoundDict(formula)
+    ion = formula.copy() if isinstance(formula, Composition) else Composition(formula)
     if adduct is not None:
         ion = (adduct if isinstance(adduct, Adduct) else Adduct(adduct)).ion_composition(ion)
     if not ion.charge:

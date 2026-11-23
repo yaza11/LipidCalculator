@@ -62,8 +62,8 @@ if __name__ == '__main__':
     logging.disable(logging.WARNING)
     rules = None
     if args.rules or args.attested:
-        from LipidCalculator.structures.assembly import Rules
-        rules = Rules.load(args.rules) if args.rules else Rules.load()
+        from LipidCalculator.structures.assembly import AssemblyRules
+        rules = AssemblyRules.load(args.rules) if args.rules else AssemblyRules.load()
     if args.attested:
         from LipidCalculator.structures.attestation import Attestation, AttestedRules
         rules = AttestedRules(rules, Attestation.load(), sources=args.sources, relax=args.relax)

@@ -2,8 +2,8 @@
 import tkinter as tk
 from tkinter import ttk
 
-from LipidCalculator import CompoundDict
-from LipidCalculator.formulas.milp import get_formulas_default_constraints
+from LipidCalculator import Composition
+from LipidCalculator.formulas.milp import formula_table
 from LipidCalculator.gui.common import (
     PAD, ResultTable, SendTargets, add_labeled, adduct_combobox, hill_formula, parse_adduct,
     run_in_thread, send_buttons, show_error
@@ -128,15 +128,15 @@ class FormulaGeneratorFrame(ttk.Frame):
         # tolerance is given for the m/z, the solver works with neutral masses
         tol_mz_da = tol * 1e-6 * mz if self.tol_unit_var.get() == 'ppm' else tol * 1e-3
         if adduct is None:
-            M_obs, tol_M_da = mz, tol_mz_da
+            target_mass, tol_M_da = mz, tol_mz_da
         else:
-            M_obs = adduct.mz_to_mass(mz)
+            target_mass = adduct.mz_to_mass(mz)
             tol_M_da = tol_mz_da * abs(adduct.charge) / adduct.multiplicity
-        if M_obs <= 0:
-            raise ValueError(f'neutral mass for {adduct_str} would be {M_obs:.4f}')
+        if target_mass <= 0:
+            raise ValueError(f'neutral mass for {adduct_str} would be {target_mass:.4f}')
         return dict(
             mz=mz, adduct=adduct, adduct_str=adduct_str if adduct is not None else None,
-            M_obs=M_obs, tol_M_da=tol_M_da, elements=elements, n_max=n_max, dbe_range=dbe_range,
+            target_mass=target_mass, tol_M_da=tol_M_da, elements=elements, n_max=n_max, dbe_range=dbe_range,
             check_lewis=self.lewis_var.get(), check_senior=self.senior_var.get(),
             exclusive_elements='NPS' if self.exclusive_var.get() else '',
         )
@@ -149,8 +149,8 @@ class FormulaGeneratorFrame(ttk.Frame):
             return
 
         def compute():
-            df = get_formulas_default_constraints(
-                params['M_obs'],
+            df = formula_table(
+                params['target_mass'],
                 mass_tolerance_Da=params['tol_M_da'],
                 elements=params['elements'],
                 n_formulas_max=params['n_max'],
@@ -161,13 +161,13 @@ class FormulaGeneratorFrame(ttk.Frame):
             )
             rows = []
             for idx, formula in enumerate(df.formula, start=1):
-                cd = CompoundDict(formula)
-                M = cd.mass
+                composition = Composition(formula)
+                M = composition.mass
                 mz_theo = M if params['adduct'] is None else params['adduct'].mass_to_mz(M)
                 err = params['mz'] - mz_theo
                 rows.append((
-                    idx, hill_formula(cd), f'{M:.5f}', f'{mz_theo:.5f}', f'{err / mz_theo * 1e6:.2f}',
-                    f'{err * 1e3:.3f}', f'{cd.DBE:g}', cd.is_lewis, cd.is_senior
+                    idx, hill_formula(composition), f'{M:.5f}', f'{mz_theo:.5f}', f'{err / mz_theo * 1e6:.2f}',
+                    f'{err * 1e3:.3f}', f'{composition.DBE:g}', composition.is_lewis, composition.is_senior
                 ))
             return rows
 
@@ -176,7 +176,7 @@ class FormulaGeneratorFrame(ttk.Frame):
             self._last_adduct = params['adduct_str']
             self.table.set_rows(rows)
             self.status_var.set(
-                f"Found {len(rows)} candidate(s) for neutral mass {params['M_obs']:.5f} "
+                f"Found {len(rows)} candidate(s) for neutral mass {params['target_mass']:.5f} "
                 f"(± {params['tol_M_da'] * 1e3:.3f} mDa)."
             )
 

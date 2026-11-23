@@ -8,9 +8,9 @@ stored as specs, the modifications of whole cores and isoprenoid chains on other
 from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_core_specs, CORE_NAME, \
     UNSATURATION
 from LipidCalculator.structures.build import remove_placeholder_atoms
-from LipidCalculator.structures.isoprenoid.cores import BLOCK_CORE_RE, block_core_mol, \
-    add_core_modifications, parse_block_spec, format_block_core
-from LipidCalculator.structures.isoprenoid.recognize import describe_smiles
+from LipidCalculator.structures.isoprenoid.cores import ISOPRENOID_SPEC_RE, isoprenoid_spec_mol, \
+    add_core_modifications, parse_isoprenoid_spec, format_isoprenoid_spec
+from LipidCalculator.structures.isoprenoid.recognize import recognize_smiles
 from LipidCalculator.structures.lipid import Lipid
 
 # ArchLips isomers with one kind of modification (e.g. Di-uns-GDGT-2a, not Di-uns-OH-...) that add_core_modifications
@@ -26,7 +26,7 @@ FORMULAS: dict[str, str] = {
 
 def _structure(spec: str) -> str:
     from rdkit import Chem
-    mol = remove_placeholder_atoms(block_core_mol(spec))
+    mol = remove_placeholder_atoms(isoprenoid_spec_mol(spec))
     Chem.RemoveStereochemistry(mol)
     return Chem.MolToSmiles(mol)
 
@@ -34,15 +34,15 @@ def _structure(spec: str) -> str:
 def test_spec_notation():
     """Specs are written as they are read"""
     for spec in list(archlips_core_specs().values())[::7]:
-        if BLOCK_CORE_RE.fullmatch(spec):
-            assert format_block_core(*parse_block_spec(spec)) == spec, spec
+        if ISOPRENOID_SPEC_RE.fullmatch(spec):
+            assert format_isoprenoid_spec(*parse_isoprenoid_spec(spec)) == spec, spec
 
 
 def test_describe_round_trip():
     """Describing the structure of a spec gives a spec of the same structure"""
     for name, spec in list(archlips_core_specs().items())[::11]:
-        if BLOCK_CORE_RE.fullmatch(spec):
-            assert _structure(describe_smiles(_structure(spec))) == _structure(spec), name
+        if ISOPRENOID_SPEC_RE.fullmatch(spec):
+            assert _structure(recognize_smiles(_structure(spec))) == _structure(spec), name
 
 
 def test_core_modifications_reproduce_archlips():
@@ -50,10 +50,10 @@ def test_core_modifications_reproduce_archlips():
     reproduced = dict.fromkeys(REPRODUCED, 0)
     for name, spec in specs.items():
         m = CORE_NAME.fullmatch(name)
-        if not m or not BLOCK_CORE_RE.fullmatch(spec) or sum(bool(m[k]) for k in REPRODUCED) != 1:
+        if not m or not ISOPRENOID_SPEC_RE.fullmatch(spec) or sum(bool(m[k]) for k in REPRODUCED) != 1:
             continue
         base = specs.get(f"{m['family']}-{m['rings']}{m['isomer']}")
-        if base is None or not BLOCK_CORE_RE.fullmatch(base):
+        if base is None or not ISOPRENOID_SPEC_RE.fullmatch(base):
             continue
         kind = next(k for k in REPRODUCED if m[k])
         n = {'uns': lambda: UNSATURATION[m['uns']], 'oh': lambda: int(m['oh'][0]) if m['oh'][0].isdigit() else 1,

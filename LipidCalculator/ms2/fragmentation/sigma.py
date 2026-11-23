@@ -4,13 +4,13 @@ from rdkit.Chem import Mol, Atom, AddHs, BondType
 from rdkit.Chem.Descriptors import ExactMolWt
 
 from LipidCalculator.ms2.fragmentation.common import post_cleavage_fill_radicals_with_h
-from LipidCalculator.drawing.plotting import plt_indices_bond, mplt_mol
-from LipidCalculator.chemistry.mol_utils import check_hs_treated_as_neighbors, add_one_h_for_atom
+from LipidCalculator.drawing.plotting import plot_mol_with_indices, plot_mol
+from LipidCalculator.chemistry.mol_utils import has_explicit_hs, add_one_h_for_atom
 
 
 def find_sigma_cleavage_positions(mol: Chem.Mol) -> list[tuple[int, int]]:
     # need charged and uncharged atom
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
     possible_sigma_cleavage_positions = []
     for atom in mol.GetAtoms():
         atom_idx = atom.GetIdx()
@@ -25,13 +25,13 @@ def find_sigma_cleavage_positions(mol: Chem.Mol) -> list[tuple[int, int]]:
     return possible_sigma_cleavage_positions
 
 
-def get_sigma_cleaved(
+def cleave_sigma(
         mol, charged_atom_idx, neutral_atom_idx, plts: bool = False
 ) -> list[Mol]:
     """Break sigma bond between two atoms. It is assumed that one atom is
     charged (otherwise we would not care about this bond in the fragment formation).
     """
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
     # Clone the molecule
     rw_mol = Chem.RWMol(Mol(mol))
 
@@ -46,7 +46,7 @@ def get_sigma_cleaved(
     rw_mol.RemoveBond(charged_atom_idx, neutral_atom_idx)
 
     if plts:
-        plt_indices_bond([rw_mol])
+        plot_mol_with_indices([rw_mol])
 
     # Get fragments as separate Mols
     frags = Chem.GetMolFrags(rw_mol, asMols=True, sanitizeFrags=True)
@@ -63,7 +63,7 @@ if __name__ == "__main__":
     # carb = mol.GetAtomWithIdx(4)
     # carb.SetNumRadicalElectrons(1)
     # mol, h_idx = add_one_h_for_atom(mol.GetMol(), 4)
-    plt_indices_bond(mol, remove_hs=False, ax=axs[0])
+    plot_mol_with_indices(mol, remove_hs=False, ax=axs[0])
     Chem.SanitizeMol(mol)
     # print(Chem.GetFormalCharge(mol))
     axs[0].set_title(f'M: {ExactMolWt(mol):.4f}')
@@ -72,10 +72,10 @@ if __name__ == "__main__":
 
     print(find_sigma_cleavage_positions(mol))
 
-    frags = get_sigma_cleaved(mol, 4, 5)
-    plt_indices_bond(frags, remove_hs=False, ax=axs[1])
+    frags = cleave_sigma(mol, 4, 5)
+    plot_mol_with_indices(frags, remove_hs=False, ax=axs[1])
     axs[1].set_title(f'M: {ExactMolWt(frags[0]):.4f}')
 
     compensated = post_cleavage_fill_radicals_with_h(frags[0])
-    plt_indices_bond(compensated, remove_hs=False, ax=axs[2])
+    plot_mol_with_indices(compensated, remove_hs=False, ax=axs[2])
     plt.show()

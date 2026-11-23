@@ -16,7 +16,7 @@ For all entries: the first name is the one that is written, all names are read.
 """
 from dataclasses import dataclass
 
-from LipidCalculator.structures.pieces import cores_of
+from LipidCalculator.structures.pieces import backbone_cores
 from LipidCalculator.structures.backbones import BACKBONES as SCAFFOLDS
 
 
@@ -81,13 +81,13 @@ CORES: tuple[CoreNames, ...] = (
 # ---------------------------------------------------------------------------------------------------------------------
 # backbones (backbones.py) and the cores (pieces.json) that are variants of them, e.g. glycerol: DAG, AEG, DEG (archaeol,
 # AR, is a glycerol core too, but built from isoprenoid chains), sphingoid: CER, DHCER, PCER
-BACKBONES: dict[str, tuple[str, ...]] = {backbone: tuple(cores_of(backbone)) for backbone in SCAFFOLDS}
+CORES_BY_BACKBONE: dict[str, tuple[str, ...]] = {backbone: tuple(backbone_cores(backbone)) for backbone in SCAFFOLDS}
 
 
 @dataclass(frozen=True)
 class ClassNames:
     """
-    backbone: key of BACKBONES or the abbreviation of a core with chains (e.g. CE)
+    backbone: key of CORES_BY_BACKBONE or the abbreviation of a core with chains (e.g. CE)
     heads: head groups on the backbone
     lipidmaps: LIPID MAPS/ MS-DIAL class names (each is read, the first one is written if write is set)
     aliases: other spellings that are read as the first name
@@ -196,7 +196,7 @@ def archlips_head_names() -> dict[str, str]:
     return {e.head: e.archlips[0] for e in HEADS if e.archlips[0] != e.head}
 
 
-def archlips_cores(kind: str) -> dict[str, str]:
+def archlips_core_names(kind: str) -> dict[str, str]:
     """ArchLips core name -> abbreviation of the cores of the kind ('quinone', 'dimer')"""
     return {name: e.core for e in CORES if e.kind == kind for name in e.archlips}
 
@@ -237,4 +237,4 @@ def class_aliases() -> dict[str, str]:
 
 def skeleton_classes() -> dict[str, str]:
     """LIPID MAPS class -> core, for the classes whose backbone is a core (chains on a fixed skeleton)"""
-    return {name: e.backbone for e in CLASSES if e.backbone not in BACKBONES for name in e.lipidmaps}
+    return {name: e.backbone for e in CLASSES if e.backbone not in CORES_BY_BACKBONE for name in e.lipidmaps}

@@ -26,7 +26,7 @@ from rdkit import Chem, RDLogger
 
 from LipidCalculator.structures import comparison_levels as levels
 from LipidCalculator.structures.lipid import Lipid, NotSupported
-from LipidCalculator.databases.atlas import library_lipid
+from LipidCalculator.databases.atlas import parse_library_name
 from tests.test_ipl_library import DB_ENV_VARIABLE
 
 PYTEST_SAMPLE_SIZE: int = 2000
@@ -57,14 +57,14 @@ def check_entry(entry: tuple[str, str, str]) -> dict:
     if reference is None:
         return row | dict(status='invalid library structure')
     try:
-        lipid = library_lipid(name)
+        lipid = parse_library_name(name)
     except NotSupported:
         return row | dict(status='not supported')
     except Exception as e:
         return row | dict(status=f'not supported ({type(e).__name__})')
     row['pieces'] = ' '.join(lipid.pieces())
     try:
-        ok, common, required = levels.agrees(lipid, reference)
+        ok, common, required = levels.matches_reference(lipid, reference)
     except Exception as e:
         return row | dict(status='build error', error=f'{type(e).__name__}: {e}'[:200])
     row |= dict(common_level=common, required_level=required, open=', '.join(sorted(levels.open_aspects(lipid))))
@@ -77,7 +77,7 @@ def check_entry(entry: tuple[str, str, str]) -> dict:
 
 def load_entries(path: str) -> list[tuple[str, str, str]]:
     """Distinct (source, name, SMILES) of a lipid library database"""
-    from LipidCalculator.databases.atlas import source_label
+    from LipidCalculator.databases.atlas import library_source
     con = sqlite3.connect(f'file:{os.path.abspath(path)}?mode=ro', uri=True)
     try:
         rows = con.execute('SELECT DISTINCT m.annotation_type, m.annotation_source, c.name_sirius, c.smiles '
@@ -85,7 +85,7 @@ def load_entries(path: str) -> list[tuple[str, str, str]]:
                            'WHERE c.name_sirius IS NOT NULL').fetchall()
     finally:
         con.close()
-    return sorted({(source_label(t, s).split(' (')[0], name, smiles) for t, s, name, smiles in rows})
+    return sorted({(library_source(t, s).split(' (')[0], name, smiles) for t, s, name, smiles in rows})
 
 
 def _init_worker() -> None:
@@ -143,7 +143,7 @@ def test_required_levels():
 
 def test_examples():
     for name, smiles, level in EXAMPLES:
-        ok, common, required = levels.agrees(Lipid.parse(name), Chem.MolFromSmiles(smiles))
+        ok, common, required = levels.matches_reference(Lipid.parse(name), Chem.MolFromSmiles(smiles))
         assert ok and required == level, (name, common, required)
 
 

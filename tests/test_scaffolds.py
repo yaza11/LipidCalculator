@@ -10,7 +10,7 @@ import itertools
 from rdkit import Chem
 
 from LipidCalculator.structures.pieces import CHAIN_PLACEHOLDERS, CORE_VARIANTS, \
-    find_core, get_smiles
+    core_with_sites, piece_smiles
 from LipidCalculator.structures.backbones import BACKBONES, CoreVariant
 
 
@@ -36,8 +36,8 @@ def test_cores():
     """The cores of pieces.json are found by their variants and built from them"""
     assert CORE_VARIANTS, 'no core of pieces.json is given as a variant of a backbone'
     for core, variant in CORE_VARIANTS.items():
-        assert find_core(variant.backbone, **dict(variant.sites)) == core, core
-        assert get_smiles(core) == variant.smiles(), core
+        assert core_with_sites(variant.backbone, **dict(variant.sites)) == core, core
+        assert piece_smiles(core) == variant.smiles(), core
 
 
 def test_invalid():

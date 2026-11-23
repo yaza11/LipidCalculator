@@ -115,7 +115,7 @@ class IsotopePatternFrame(ttk.Frame):
         self.run()
 
     def _read_inputs(self) -> dict:
-        cd = parse_formula(self.formula_var.get())
+        composition = parse_formula(self.formula_var.get())
         adduct_str = self.adduct_var.get().strip()
         adduct = parse_adduct(adduct_str)
         res_str = self.resolution_var.get().strip()
@@ -124,7 +124,8 @@ class IsotopePatternFrame(ttk.Frame):
         measured_text = self.measured_text.get('1.0', 'end').strip()
         measured = parse_peak_list(measured_text) if measured_text else None
         d2H = float(self.d2H_var.get())
-        return dict(cd=cd, adduct=adduct, adduct_str=adduct_str, resolution=resolution, min_rel=min_rel, measured=measured, d2H=d2H)
+        return dict(composition=composition, adduct=adduct, adduct_str=adduct_str, resolution=resolution,
+                    min_rel=min_rel, measured=measured, d2H=d2H)
 
     def run(self) -> None:
         try:
@@ -136,9 +137,9 @@ class IsotopePatternFrame(ttk.Frame):
         def compute():
             adduct = params['adduct']
             # validates that the adduct can be formed
-            ion = ion_composition(params['cd'], adduct)
+            ion = ion_composition(params['composition'], adduct)
             pattern = IsotopePattern.from_formula(
-                hill_formula(params['cd']),
+                hill_formula(params['composition']),
                 adduct=params['adduct_str'] if adduct is not None else None,
                 mass_resolution=params['resolution'],
                 merge_method='weighted_average' if params['resolution'] else 'none',

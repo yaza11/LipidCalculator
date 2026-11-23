@@ -41,7 +41,7 @@ def _formula_expression() -> str:
 
 
 def _senior_expression() -> str:
-    """SQL expression mirroring CompoundDict.is_senior."""
+    """SQL expression mirroring Composition.is_senior."""
     v: str = f'({_weighted_sum(SENIOR_VALENCES)})'
     # highest valence among the elements present in the formula
     v_max: str = 'GREATEST(' + ', '.join(

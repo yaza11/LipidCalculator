@@ -73,14 +73,14 @@ class AdductCalculatorFrame(ttk.Frame):
 
     def calc_formula(self) -> None:
         try:
-            cd = parse_formula(self.formula_var.get())
-            M = cd.mass
+            composition = parse_formula(self.formula_var.get())
+            M = composition.mass
         except Exception as e:
             show_error(self, e)
             return
-        info = f'{hill_formula(cd)}   monoisotopic mass: {M:.6f} Da'
+        info = f'{hill_formula(composition)}   monoisotopic mass: {M:.6f} Da'
         try:
-            info += f'   DBE: {cd.DBE:g}   Lewis: {cd.is_lewis}   Senior: {cd.is_senior}'
+            info += f'   DBE: {composition.DBE:g}   Lewis: {composition.is_lewis}   Senior: {composition.is_senior}'
         except (KeyError, ValueError):
             # rules are not defined for all elements
             pass
@@ -90,7 +90,7 @@ class AdductCalculatorFrame(ttk.Frame):
         for adduct_str in self._adducts():
             try:
                 adduct = Adduct(adduct_str)
-                ion = ion_composition(cd, adduct)
+                ion = ion_composition(composition, adduct)
                 rows.append((adduct_str, hill_formula(ion), adduct.charge, f'{adduct.mass_to_mz(M):.5f}'))
             except Exception:
                 skipped.append(adduct_str)

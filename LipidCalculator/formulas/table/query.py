@@ -179,9 +179,9 @@ if __name__ == '__main__':
                                                             'S+N': (0, 7)}
     )
 
-    from LipidCalculator import CompoundDict
+    from LipidCalculator import Composition
 
-    M_CH2 = CompoundDict('CH2').mass
+    M_CH2 = Composition('CH2').mass
     kM_CH2 = 14.
     kmz = df.M / M_CH2 * kM_CH2
     dkmz = kmz % 1
@@ -206,7 +206,7 @@ if __name__ == '__main__':
     # TODO: generate series for lipids with different chain lengths
 
     for unit, offset in zip(units, offsets):
-        unit_mass: float = CompoundDict(unit).mass
+        unit_mass: float = Composition(unit).mass
         offset_mass: float = parse_equation(offset).mass
         n_min = int((M_min - offset_mass) / unit_mass)
         n_max = int(np.ceil((M_max - offset_mass) / unit_mass))

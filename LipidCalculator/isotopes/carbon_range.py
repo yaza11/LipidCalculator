@@ -2,7 +2,7 @@
 import numpy as np
 
 from LipidCalculator.chemistry.isotope_data import C13_DISTANCE
-from LipidCalculator.isotopes.deltas import f_VPDB_C13, f_VSMOV_H2
+from LipidCalculator.isotopes.deltas import f_VPDB_C13, f_VSMOW_H2
 
 
 def isotope_ratio_i1_i0(mzs, intensities, mz: float, tolerance: float, charge: int = 1) -> float:
@@ -48,7 +48,7 @@ def carbon_range_from_i1_i0(
         raise ValueError(f'I1 / I0 must be positive, not {i1_i0}')
     # heavy / light isotope ratios
     ratio_c13_lowest, ratio_c13_highest = (f_VPDB_C13 * (1 + delta / 1000) for delta in d13c_range)
-    ratio_h2 = f_VSMOV_H2 * (1 + d2h / 1000)
+    ratio_h2 = f_VSMOW_H2 * (1 + d2h / 1000)
     max_carbon = int(np.floor(i1_i0 * (1 + relative_error) / ratio_c13_lowest))
     lowest_carbon_contribution = max(0., i1_i0 * (1 - relative_error) - max_other_contribution)
     min_carbon = int(np.ceil(lowest_carbon_contribution / (ratio_c13_highest + max_h_per_c * ratio_h2)))

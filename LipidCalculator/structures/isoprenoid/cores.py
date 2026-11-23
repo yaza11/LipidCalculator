@@ -138,7 +138,7 @@ CORE_TYPES: dict[str, CoreType] = {
         ChainLayout('tail-to-tail', (), 'tail-to-tail'),)),
 }
 # tetraethers with two bridges between two polyols, which can also be parallel (CoreOptions.parallel)
-_TWO_BRIDGES: set[str] = {'GDGT', 'BDGT', 'PDGT', 'GMGT'}
+TWO_BRIDGE_CORES: set[str] = {'GDGT', 'BDGT', 'PDGT', 'GMGT'}
 # typical length (C atoms) of a chain of the kind
 DEFAULT_CARBONS: dict[str, int] = {'bridge': 40, 'single': 20, 'tail-to-tail': 30}
 # hydrocarbon chains that may be shortened at their head (e.g. pristane)
@@ -146,7 +146,7 @@ _TRUNCATABLE: set[str] = {'HT'}
 # head carbons that are removed in this order when shortening a half, positions or ('methyl', position)
 _TRUNCATION_ORDER: list[int | tuple[str, int]] = [1, 2, ('methyl', 3), 3]
 
-BLOCK_CORE_RE = re.compile(rf'({"|".join(sorted(CORE_TYPES, key=len, reverse=True))})\((.+)\)')
+ISOPRENOID_SPEC_RE = re.compile(rf'({"|".join(sorted(CORE_TYPES, key=len, reverse=True))})\((.+)\)')
 _CHAIN_RE = re.compile(r'C?(\d+):(\d+)(?:\(([^()]*)\))?')
 _MODIFICATION_RE = re.compile(r'(\d*)(cp|ch|OH)')
 # modification at a position, ' marks the second half
@@ -163,7 +163,7 @@ def _position(half: int, position: int) -> str:
 
 
 @dataclass
-class ChainBlock:
+class IsoprenoidChain:
     """
     An isoprenoid chain: carbon atoms, double bonds (all) and modifications, either as numbers (placed by the rules of
     the module docstring) or at explicit positions (half, position), half 1 is the second half of chains with two
@@ -202,8 +202,8 @@ class ChainBlock:
         return f'{self.n_carbons}:{self.n_double_bonds}' + (f'({",".join(mods)})' if mods else '')
 
 
-def is_block_core(name: str) -> bool:
-    return BLOCK_CORE_RE.fullmatch(name) is not None
+def is_isoprenoid_spec(name: str) -> bool:
+    return ISOPRENOID_SPEC_RE.fullmatch(name) is not None
 
 
 @dataclass(frozen=True)
@@ -227,17 +227,17 @@ class CoreOptions:
         return ';'.join(out)
 
 
-def format_block_core(core_type: str, chains: list[ChainBlock], options: CoreOptions = CoreOptions()) -> str:
+def format_isoprenoid_spec(core_type: str, chains: list[IsoprenoidChain], options: CoreOptions = CoreOptions()) -> str:
     """e.g. GDGT(40:0_40:0(2cp)), GDGT(40:0(cp7)_40:0(cp7');parallel)"""
     suffix = str(options)
     return f'{core_type}({"_".join(map(str, chains))}{";" + suffix if suffix else ""})'
 
 
-def _parse_chain(chain: str) -> ChainBlock:
+def _parse_chain(chain: str) -> IsoprenoidChain:
     match = _CHAIN_RE.fullmatch(chain.strip())
     if match is None:
         raise ValueError(f'chain "{chain}" must have the form 40:0 or 40:1(2cp,OH)')
-    out = ChainBlock(n_carbons=int(match.group(1)), n_double_bonds=int(match.group(2)))
+    out = IsoprenoidChain(n_carbons=int(match.group(1)), n_double_bonds=int(match.group(2)))
     mods = match.group(3)
     positioned: dict[str, list] = {'rings': [], 'hydroxy': [], 'methyls': [], 'double_bonds': []}
     for mod in (mods.split(',') if mods else []):
@@ -271,7 +271,7 @@ def _parse_options(options: list[str], core_type: str) -> CoreOptions:
         if m := _CROSSLINK_RE.fullmatch(option):
             crosslink = CrossLink(methyl=(int(m[1]) - 1, len(m[3]), int(m[2])),
                                   backbone=(int(m[4]) - 1, len(m[6]), int(m[5])))
-        elif option == 'parallel' and core_type in _TWO_BRIDGES:
+        elif option == 'parallel' and core_type in TWO_BRIDGE_CORES:
             parallel = True
         elif (m := re.fullmatch(r'heads=([\d,]+)', option))                 and sorted(heads := tuple(int(k) - 1 for k in m[1].split(','))) == list(range(n_polyols)):
             pass
@@ -281,10 +281,10 @@ def _parse_options(options: list[str], core_type: str) -> CoreOptions:
     return CoreOptions(crosslink, parallel, heads)
 
 
-def parse_block_spec(spec: str) -> tuple[str, list[ChainBlock], CoreOptions]:
-    """'GDGT(40:0(cp7)_40:0;parallel)' --> ('GDGT', [ChainBlock(40, rings=(('cp', 0, 7),)), ChainBlock(40)],
+def parse_isoprenoid_spec(spec: str) -> tuple[str, list[IsoprenoidChain], CoreOptions]:
+    """'GDGT(40:0(cp7)_40:0;parallel)' --> ('GDGT', [IsoprenoidChain(40, rings=(('cp', 0, 7),)), IsoprenoidChain(40)],
     CoreOptions(parallel=True))"""
-    match = BLOCK_CORE_RE.fullmatch(spec.strip())
+    match = ISOPRENOID_SPEC_RE.fullmatch(spec.strip())
     if match is None:
         raise ValueError(f'"{spec}" is not an isoprenoid core, use e.g. GDGT(40:0_40:0(2cp)) with one of the types '
                          f'{", ".join(CORE_TYPES)}')
@@ -301,9 +301,9 @@ def parse_block_spec(spec: str) -> tuple[str, list[ChainBlock], CoreOptions]:
     return core_type, chains, _parse_options(options, core_type)
 
 
-def parse_block_core(spec: str) -> tuple[str, list[ChainBlock]]:
-    """'GDGT(40:0_40:0(2cp))' --> ('GDGT', [ChainBlock(40), ChainBlock(40, n_cyclopentanes=2)])"""
-    core_type, chains, _ = parse_block_spec(spec)
+def parse_isoprenoid_spec_chains(spec: str) -> tuple[str, list[IsoprenoidChain]]:
+    """'GDGT(40:0_40:0(2cp))' --> ('GDGT', [IsoprenoidChain(40), IsoprenoidChain(40, n_cyclopentanes=2)])"""
+    core_type, chains, _ = parse_isoprenoid_spec(spec)
     return core_type, chains
 
 
@@ -348,7 +348,7 @@ def _add_half(rw: RWMol, n_units: int, n_removed: int = 0) -> _Half:
     return half
 
 
-def _place_rings(rw: RWMol, halves: list[_Half], chain: ChainBlock, in_ring: set[int]) -> list[tuple[str, int, int]]:
+def _place_rings(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, in_ring: set[int]) -> list[tuple[str, int, int]]:
     """Rings close between the methyl of a branched carbon and a backbone carbon 3 (cyclopentane) or 4
     (cyclohexane) positions further, returns the rings placed as (kind, half, position)"""
     n_positions = max(halves[0].positions)
@@ -395,7 +395,7 @@ def _can_take_double_bond(rw: RWMol, idx: int, in_ring: set[int]) -> bool:
         nb.GetSymbol() == 'O' for nb in atom.GetNeighbors())
 
 
-def _place_hydroxy(rw: RWMol, halves: list[_Half], chain: ChainBlock) -> list[tuple[int, int]]:
+def _place_hydroxy(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain) -> list[tuple[int, int]]:
     """Hydroxyl groups given as a number, returns them as (half, position)"""
     out = []
     for h, half, p in _branched_positions(halves):
@@ -412,7 +412,7 @@ def _place_hydroxy(rw: RWMol, halves: list[_Half], chain: ChainBlock) -> list[tu
     return out
 
 
-def _place_double_bonds(rw: RWMol, halves: list[_Half], chain: ChainBlock, in_ring: set[int]
+def _place_double_bonds(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, in_ring: set[int]
                         ) -> list[tuple[int, int]]:
     """Double bonds given as a number, returns them as (half, p) for the double bond between p and p + 1"""
     n_double_bonds = chain.n_double_bonds - len(chain.double_bonds)  # those without position
@@ -430,7 +430,7 @@ def _place_double_bonds(rw: RWMol, halves: list[_Half], chain: ChainBlock, in_ri
     return out
 
 
-def _place_positioned(rw: RWMol, halves: list[_Half], chain: ChainBlock, in_ring: set[int]) -> None:
+def _place_positioned(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, in_ring: set[int]) -> None:
     """Modifications at explicit positions (before those without position)"""
     def atom_at(half: int, p: int, what: str) -> int:
         if half >= len(halves) or p not in halves[half].positions:
@@ -454,7 +454,7 @@ def _place_positioned(rw: RWMol, halves: list[_Half], chain: ChainBlock, in_ring
         rw.GetBondBetweenAtoms(a, b).SetBondType(Chem.BondType.DOUBLE)
 
 
-def _add_chain(rw: RWMol, chain: ChainBlock, kind: str, in_ring: set[int]) -> tuple[list[_Half], ChainBlock]:
+def _add_chain(rw: RWMol, chain: IsoprenoidChain, kind: str, in_ring: set[int]) -> tuple[list[_Half], IsoprenoidChain]:
     """Add a chain with its modifications, the halves are in the order of the anchors. Returns the halves and the
     chain with all modifications at positions (those given as numbers where they were placed)"""
     n_units = math.ceil(chain.n_carbons / ISOPRENE_CARBONS)
@@ -473,7 +473,7 @@ def _add_chain(rw: RWMol, chain: ChainBlock, kind: str, in_ring: set[int]) -> tu
     rings = _place_rings(rw, halves, chain, in_ring)
     hydroxy = _place_hydroxy(rw, halves, chain)
     double_bonds = _place_double_bonds(rw, halves, chain, in_ring)
-    positioned = ChainBlock(n_carbons=chain.n_carbons, n_double_bonds=chain.n_double_bonds,
+    positioned = IsoprenoidChain(n_carbons=chain.n_carbons, n_double_bonds=chain.n_double_bonds,
                             rings=chain.rings + tuple(rings), hydroxy=chain.hydroxy + tuple(hydroxy),
                             methyls=chain.methyls, double_bonds=chain.double_bonds + tuple(double_bonds))
     return halves, positioned
@@ -527,13 +527,13 @@ class _Assembly:
     rw: RWMol
     core_type: str
     options: CoreOptions
-    chains: list[ChainBlock]  # with all modifications at positions
+    chains: list[IsoprenoidChain]  # with all modifications at positions
     chain_halves: list[list[_Half]]
     chain_layouts: list[ChainLayout]
     in_ring: set[int]
 
 
-def block_core_mol(spec: str) -> Mol:
+def isoprenoid_spec_mol(spec: str) -> Mol:
     """Core with Fr placeholders (marked by atom map numbers in the order in which head groups are attached)"""
     mol = _assemble(spec).rw.GetMol()
     Chem.SanitizeMol(mol)
@@ -541,7 +541,7 @@ def block_core_mol(spec: str) -> Mol:
 
 
 def _assemble(spec: str) -> _Assembly:
-    core_type, chains, options = parse_block_spec(spec)
+    core_type, chains, options = parse_isoprenoid_spec(spec)
     layout = CORE_TYPES[core_type]
     chain_layouts = list(layout.chains)
     if options.parallel:
@@ -577,7 +577,7 @@ def _assemble(spec: str) -> _Assembly:
 
 
 # order of the sites of modifications of the whole core given as numbers (core_double_bonds, core_hydroxy and
-# core_methyls of ipl_automatic_bonds, the prefixes Di-uns-, OH-, Homo-Me- of ArchLips names): (anchor of the half
+# core_methyls of build_lipid, the prefixes Di-uns-, OH-, Homo-Me- of ArchLips names): (anchor of the half
 # (polyol, O of the polyol as in CORE_TYPES, e.g. (0, 1) is sn-2 of glycerol 1), position); a site is skipped if its
 # atoms cannot take the modification. The orders reproduce most regioisomers of the ArchLips library (built from the
 # unmodified isomer): 106 of 164 unsaturated, 33 of 45 hydroxylated and 143 of 169 methylated tetraethers
@@ -602,7 +602,7 @@ def add_core_modifications(spec: str, double_bonds: int = 0, hydroxy: int = 0, m
     sites = {anchor: (j, h) for j, chain_layout in enumerate(a.chain_layouts)
              for h, anchor in enumerate(chain_layout.anchors) if isinstance(anchor, tuple)}
     # double bonds and methyl groups only in biphytanyl chains (tetraethers), single chains (archaeol) get them with
-    # their chains (core_chains of ipl_automatic_bonds)
+    # their chains (core_chains of build_lipid)
     bridges = {j for j, chain_layout in enumerate(a.chain_layouts) if chain_layout.kind == 'bridge'}
     added: dict[str, list[list[tuple[int, int]]]] = {kind: [[] for _ in a.chains] for kind in CORE_MODIFICATION_SITES}
     for kind, n in (('OH', hydroxy), ('Me', methyls), ('db', double_bonds)):
@@ -632,11 +632,11 @@ def add_core_modifications(spec: str, double_bonds: int = 0, hydroxy: int = 0, m
             placed += 1
         if placed < n:
             raise ValueError(f'could only place {placed} of {n} {_CORE_MODIFICATION_NAMES[kind]}(s) in {spec}')
-    chains = [ChainBlock(n_carbons=c.n_carbons, n_double_bonds=c.n_double_bonds + len(added['db'][j]),
+    chains = [IsoprenoidChain(n_carbons=c.n_carbons, n_double_bonds=c.n_double_bonds + len(added['db'][j]),
                          rings=c.rings, hydroxy=c.hydroxy + tuple(added['OH'][j]),
                          methyls=c.methyls + tuple(added['Me'][j]), double_bonds=c.double_bonds + tuple(added['db'][j]))
               for j, c in enumerate(a.chains)]
-    return format_block_core(a.core_type, chains, a.options)
+    return format_isoprenoid_spec(a.core_type, chains, a.options)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -648,7 +648,7 @@ _ISOPRENOID_CHAIN_RE = re.compile(r'C?(\d+):(\d+)(?:\((OH|Me)\))?')
 CHAIN_MODIFICATION_POSITIONS: dict[str, int] = {'OH': 3, 'Me': 5}
 
 
-def parse_isoprenoid_chains(text: str, in_units: bool = False) -> list[ChainBlock]:
+def parse_isoprenoid_chains(text: str, in_units: bool = False) -> list[IsoprenoidChain]:
     """Isoprenoid chains in the notation of ArchLips separated by _, e.g. '20:1_25:0(OH)' (core_chains of archaeols)
     or, in_units, in isoprene units, e.g. '7:7' (side chains of quinones); 0:0 is an empty chain"""
     text = text.strip()
@@ -663,12 +663,12 @@ def parse_isoprenoid_chains(text: str, in_units: bool = False) -> list[ChainBloc
         if n % ISOPRENE_CARBONS:
             raise ValueError(f'isoprenoid chains must have a multiple of 5 carbon atoms, got {n}')
         position = ((0, CHAIN_MODIFICATION_POSITIONS[mod]),) if mod else ()
-        out.append(ChainBlock(n_carbons=n, n_double_bonds=db, hydroxy=position if mod == 'OH' else (),
+        out.append(IsoprenoidChain(n_carbons=n, n_double_bonds=db, hydroxy=position if mod == 'OH' else (),
                               methyls=position if mod == 'Me' else ()))
     return out
 
 
-def format_isoprenoid_chains(chains: list[ChainBlock], in_units: bool = False) -> str:
+def format_isoprenoid_chains(chains: list[IsoprenoidChain], in_units: bool = False) -> str:
     """Inverse of parse_isoprenoid_chains (for chains without other modifications)"""
     parts = []
     for c in chains:
@@ -678,7 +678,7 @@ def format_isoprenoid_chains(chains: list[ChainBlock], in_units: bool = False) -
     return '_'.join(parts)
 
 
-def attach_isoprenoid_chains(template: str, chains: list[ChainBlock]) -> str:
+def attach_isoprenoid_chains(template: str, chains: list[IsoprenoidChain]) -> str:
     """SMILES of a template whose dummy atoms [*:k] are replaced by the isoprenoid chain k (head-to-tail, bonded with
     its C1, modifications placed as in single chains of cores), an empty chain (0 carbons) leaves an H"""
     rw = RWMol(Chem.MolFromSmiles(template))
@@ -700,7 +700,7 @@ def attach_isoprenoid_chains(template: str, chains: list[ChainBlock]) -> str:
     return Chem.MolToSmiles(mol).replace('[O]', 'O')
 
 
-def block_core_smiles(spec: str) -> str:
+def isoprenoid_spec_smiles(spec: str) -> str:
     # rdkit writes O bonded to Fr as [O], which would keep no H once the placeholder is removed (all O atoms with
     # brackets are bonded to placeholders, the cores have no charges or radicals)
-    return Chem.MolToSmiles(block_core_mol(spec)).replace('[O]', 'O')
+    return Chem.MolToSmiles(isoprenoid_spec_mol(spec)).replace('[O]', 'O')

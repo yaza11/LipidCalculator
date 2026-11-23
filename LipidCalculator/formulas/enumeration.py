@@ -18,7 +18,7 @@ applied to the result, see FormulaConstraints.rule_masks.
 """
 import numpy as np
 
-from LipidCalculator.formulas.element_bounds import Composition
+from LipidCalculator.formulas.element_bounds import Counts
 from LipidCalculator.chemistry.isotope_data import isotope_mass
 
 # (coefficients, lower limit, upper limit) of a rule
@@ -96,9 +96,9 @@ def _count_bounds_from_rules(
 
 def enumerate_counts(
         atoms_mass: float,
-        max_counts: Composition,
+        max_counts: Counts,
         tolerance: float,
-        min_counts: Composition = None,
+        min_counts: Counts = None,
         linear_rules: list[LinearRule] = (),
         max_nodes: int = 20_000_000
 ) -> tuple[list[str], np.ndarray, np.ndarray]:
@@ -193,6 +193,6 @@ def linear_rules_mask(rules: list[LinearRule], elements: list[str], counts: np.n
     return fulfilled
 
 
-def to_compositions(elements: list[str], counts: np.ndarray) -> list[Composition]:
+def to_compositions(elements: list[str], counts: np.ndarray) -> list[Counts]:
     """Rows of counts as compositions without zero counts"""
     return [{el: int(n) for el, n in zip(elements, row) if n} for row in counts]

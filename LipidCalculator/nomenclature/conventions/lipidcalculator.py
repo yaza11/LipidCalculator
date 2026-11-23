@@ -6,7 +6,7 @@ used to build a molecule, but are not meant for communication (see names.standar
 import re
 
 from LipidCalculator.structures.isoprenoid.archlips_cores import UNSATURATION, is_archlips_core
-from LipidCalculator.structures.isoprenoid.cores import is_block_core
+from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec
 from LipidCalculator.structures.pieces import (
     ABBREVIATIONS, ABBREVIATION_TO_GROUP, CORE_GROUPS
 )
@@ -39,7 +39,7 @@ def ipl_name(head: str | None, core: str, chains: list[str], head2: str | None =
     return name
 
 
-def name(lipid: Lipid) -> str:
+def format(lipid: Lipid) -> str:
     heads = list(lipid.heads) + [None] * (2 - len(lipid.heads))
     return ipl_name(heads[0], lipid.core, list(lipid.chains), head2=heads[1], core_chains=lipid.core_chains,
                     core_double_bonds=lipid.core_double_bonds, core_hydroxy=lipid.core_hydroxy,
@@ -47,7 +47,7 @@ def name(lipid: Lipid) -> str:
 
 
 def _is_core(core: str) -> bool:
-    return ABBREVIATION_TO_GROUP.get(core) in CORE_GROUPS or is_block_core(core) or is_archlips_core(core)
+    return ABBREVIATION_TO_GROUP.get(core) in CORE_GROUPS or is_isoprenoid_spec(core) or is_archlips_core(core)
 
 
 def _parse_core(core: str) -> dict:
@@ -95,5 +95,5 @@ def parse(name: str) -> Lipid:
         except NotSupported:
             continue
         heads = tuple(h for h in (head, head2) if h)
-        return Lipid(heads, chains=chains, **core_kwargs, family='LipidCalculator')
+        return Lipid(heads, chains=chains, **core_kwargs, parsed_as='LipidCalculator')
     raise NotSupported(f'{name} is not a LipidCalculator name')

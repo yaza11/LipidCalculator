@@ -13,13 +13,13 @@ from rdkit.Chem import Mol, rdMolDescriptors
 from rdkit.Chem.Descriptors import ExactMolWt
 
 from LipidCalculator import Adduct
-from LipidCalculator.structures.build import ipl_automatic_bonds, get_struct, \
+from LipidCalculator.structures.build import build_lipid, smiles_of, \
     remove_placeholder_atoms, default_isoprenoid_chains, max_core_modifications
 from LipidCalculator.structures.isoprenoid.cores import (
-    CORE_TYPES, DEFAULT_CARBONS, ISOPRENE_CARBONS, ChainBlock, format_block_core, is_block_core
+    CORE_TYPES, DEFAULT_CARBONS, ISOPRENE_CARBONS, IsoprenoidChain, format_isoprenoid_spec, is_isoprenoid_spec
 )
 from LipidCalculator.structures.pieces import (
-    DATA_FRAME_IPL_PIECES, CORE_IMPLICIT_CHAIN, CORE_GROUPS, CHAINS_IN_ISOPRENE_UNITS, ABBREVIATIONS
+    PIECES_TABLE, CHAINS_IN_PIECES, CORE_GROUPS, CHAINS_IN_ISOPRENE_UNITS, ABBREVIATIONS
 )
 from LipidCalculator.drawing.depiction import DepictionOptions, draw as draw_lipid
 from LipidCalculator.chemistry.mol_utils import mol_from_str
@@ -43,13 +43,13 @@ DEFAULT_BATCH_ADDUCTS: list[str] = ['[M+H]+', '[M+NH4]+', '[M+Na]+']
 
 
 def _piece_labels(groups: list[str]) -> list[str]:
-    df = DATA_FRAME_IPL_PIECES[DATA_FRAME_IPL_PIECES.group.isin(groups)]
+    df = PIECES_TABLE[PIECES_TABLE.group.isin(groups)]
     return [abbr if pd.isna(name) or name == abbr else f'{abbr}{SEP}{name}'
             for abbr, name in zip(df.abbreviation, df.name)]
 
 
 HEAD_LABELS: list[str] = [NO_HEAD] + _piece_labels(['head groups', 'functional groups'])
-CORE_PIECES: list[str] = DATA_FRAME_IPL_PIECES[DATA_FRAME_IPL_PIECES.group == 'core lipids'].abbreviation.tolist()
+CORE_PIECES: list[str] = PIECES_TABLE[PIECES_TABLE.group == 'core lipids'].abbreviation.tolist()
 
 
 def _core_labels(groups: list[str] = CORE_GROUPS) -> list[str]:
@@ -72,7 +72,7 @@ def abbreviation(label: str) -> str | None:
 
 def takes_chains(piece: str) -> bool:
     """Whether chains can be attached to the core or head group"""
-    return any((piece, placeholder) in CORE_IMPLICIT_CHAIN for placeholder in ('Cs', 'Rb'))
+    return any((piece, placeholder) in CHAINS_IN_PIECES for placeholder in ('Cs', 'Rb'))
 
 
 @lru_cache(maxsize=None)
@@ -120,7 +120,7 @@ def tetraether_isomers() -> dict[tuple[str, str], list[str]]:
             continue
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
-            mol = ipl_automatic_bonds([piece])
+            mol = build_lipid([piece])
         Chem.RemoveStereochemistry(mol)
         if Chem.MolToSmiles(mol) not in {archlips_cores()[name] for name in out.get(key, []) if is_archlips_core(name)}:
             out.setdefault(key, []).append(piece)
@@ -160,7 +160,7 @@ def piece_mass(piece: str) -> float:
     if piece in TETRAETHER_FAMILIES:
         piece = tetraether_piece(piece, '0') or f'{piece}-0'
     try:
-        return ExactMolWt(remove_placeholder_atoms(mol_from_str(get_struct(piece))))
+        return ExactMolWt(remove_placeholder_atoms(mol_from_str(smiles_of(piece))))
     except Exception:
         return float('inf')
 
@@ -194,7 +194,7 @@ def core_class(label: str) -> str:
 def n_attachments(core: str) -> int:
     """Number of head groups the core takes (placeholders for head groups)"""
     try:
-        return sum(a.GetSymbol() == 'Fr' for a in mol_from_str(get_struct(core)).GetAtoms())
+        return sum(a.GetSymbol() == 'Fr' for a in mol_from_str(smiles_of(core)).GetAtoms())
     except Exception:
         return 0
 
@@ -249,7 +249,7 @@ def build_ipl(
     core_hydroxy the hydroxyl groups at C3 of the isoprenoid chains, core_methyls the additional methyl groups at C13
     of the biphytanyl chains. The core can also be build from isoprene units, e.g. GDGT(40:0_40:0(2cp)) or
     AR(20:0_25:0)."""
-    if is_block_core(core):
+    if is_isoprenoid_spec(core):
         if chains or core_chains or core_double_bonds:
             raise ValueError('cores build from isoprene units take no chains, set them in the core instead')
     elif core not in ABBREVIATIONS and not is_archlips_core(core):
@@ -266,7 +266,7 @@ def build_ipl(
     names = [h for h in (head, head2) if h] + [core] + list(chains)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        return ipl_automatic_bonds(
+        return build_lipid(
             names,
             split_chain=split_chain and len(chains) == 1,
             sort_chains=sort_chains,
@@ -649,7 +649,7 @@ class SingleIPLFrame(_StructureFrame):
             if not piece:
                 self.status_var.set(f'No {view.lower()} selected')
                 return
-            mol = mol_from_str(get_struct(piece))
+            mol = mol_from_str(smiles_of(piece))
             if not self.placeholders_var.get():
                 mol = remove_placeholder_atoms(mol)
         self._img = self._render(mol, pieces=view != VIEWS[0])
@@ -704,7 +704,7 @@ class SingleIPLFrame(_StructureFrame):
 
 BLOCK_CORE_TYPE_LABELS: list[str] = [f'{core_type}{SEP}{t.description}' for core_type, t in CORE_TYPES.items()]
 MAX_BLOCK_CHAINS: int = max(len(t.chains) for t in CORE_TYPES.values())
-# label, attribute of ChainBlock, default, maximum
+# label, attribute of IsoprenoidChain, default, maximum
 BLOCK_CHAIN_FIELDS: list[tuple[str, str, int, int]] = [
     ('C atoms', 'n_carbons', 40, 80),
     ('Cyclopentane rings', 'n_cyclopentanes', 0, 8),
@@ -803,11 +803,11 @@ class IsoprenoidBlocksFrame(_StructureFrame):
         """e.g. GDGT(40:0_40:0(2cp))"""
         core_type = self._core_type()
         try:
-            chains = [ChainBlock(**{attr: int(var.get()) for attr, var in chain_vars.items()})
+            chains = [IsoprenoidChain(**{attr: int(var.get()) for attr, var in chain_vars.items()})
                       for chain_vars in self.chain_vars[:len(CORE_TYPES[core_type].chains)]]
         except (tk.TclError, ValueError):
             raise ValueError('the chain properties must be whole numbers')
-        return format_block_core(core_type, chains)
+        return format_isoprenoid_spec(core_type, chains)
 
     def build(self) -> None:
         heads = [abbreviation(var.get()) if _visible(cb) else None

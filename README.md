@@ -22,7 +22,7 @@ automatically; see [requirements.txt](requirements.txt) for the pinned versions.
 ## Quick start
 
 ```python
-from LipidCalculator import Lipid, Adduct, CompoundDict, ion_table
+from LipidCalculator import Lipid, Adduct, Composition, ion_table
 
 # lipids from names in any supported convention, or from their pieces
 pc = Lipid.parse('PC 16:0_18:1')         # LIPID MAPS shorthand
@@ -39,8 +39,8 @@ pc.ions()             # table of [M+H]+, [M+NH4]+, [M+Na]+
 pc.core_only()        # the lipid without head groups
 
 # compositions and adducts
-CompoundDict('C6H12O6 - H2O')            # {'C': 6, 'H': 10, 'O': 5}
-CompoundDict('{PG 34:1} - {DAG 34:1}')   # lipid names in braces are resolved to their formulas
+Composition('C6H12O6 - H2O')            # {'C': 6, 'H': 10, 'O': 5}
+Composition('{PG 34:1} - {DAG 34:1}')   # lipid names in braces are resolved to their formulas
 Adduct('[M+Na]+').mz('C6H12O6')          # 203.0526
 ion_table(['C6H12O6'], ['[M+H]+', '[M+Na]+'])
 ```
@@ -62,9 +62,9 @@ isotope ratios / δ values (`IsoPatternFit`).
 ### Sum formulas from a mass
 
 ```python
-from LipidCalculator.formulas.milp import get_formulas_default_constraints
+from LipidCalculator.formulas.milp import formula_table
 
-get_formulas_default_constraints(759.5778, mass_tolerance_ppm=3, elements=['C', 'H', 'N', 'O', 'P'],
+formula_table(759.5778, mass_tolerance_ppm=3, elements=['C', 'H', 'N', 'O', 'P'],
                                  n_formulas_max=5, exclusive_elements=[])
 #       formula   DBE  Lewis  Senior  err_ppm
 # 0  C42H82NO8P   3.0   True    True     0.01
@@ -154,7 +154,7 @@ Layers from bottom to top: chemistry ← structures ← nomenclature ← databas
 
 | Package | Content |
 |---|---|
-| `chemistry/` | compositions and the formula/expression parser (`CompoundDict`), adducts (`Adduct`, `ion_table`), element and isotope data, valences, RDKit helpers |
+| `chemistry/` | compositions and the formula/expression parser (`Composition`), adducts (`Adduct`, `ion_table`), element and isotope data, valences, RDKit helpers |
 | `isotopes/` | isotope pattern prediction, isotope score, carbon range from M+1, δ values |
 | `formulas/` | sum formulas from (MS1/MS2) masses: MILP, exact enumeration, precursor + fragments, formula table |
 | `structures/` | building blocks (`data/pieces.json`), backbones, chains, isoprenoid cores, building molecules (`build.py`), the `Lipid` class, equivalent pieces, comparison levels, assembly rules and attestation |

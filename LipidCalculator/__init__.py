@@ -1,14 +1,14 @@
 """
 Entry points:
-- CompoundDict: compositions from formulas and expressions, e.g. CompoundDict('C6H12O6 - H2O'),
-  CompoundDict('{PG 34:1} - {DAG 34:1}') (rules in chemistry/composition.py)
+- Composition: compositions from formulas and expressions, e.g. Composition('C6H12O6 - H2O'),
+  Composition('{PG 34:1} - {DAG 34:1}') (rules in chemistry/composition.py)
 - Adduct: ion types like [M+H]+ or [M-H2O+H]+, Adduct('[M+Na]+').mz('C6H12O6')
 - ion_table: m/z of several molecules and adducts as a table
 - Lipid: lipids from names in any convention or from their pieces, e.g. Lipid.parse('PC 16:0_18:1'),
   Lipid.parse('PE DAG C16:0 C18:1'), with structure, composition, names and ions (loaded on first use)
 """
 from LipidCalculator.chemistry.adduct import Adduct, ion_table
-from LipidCalculator.chemistry.composition import CompoundDict, parse_expression
+from LipidCalculator.chemistry.composition import Composition, parse_expression
 
 
 def __getattr__(name: str):

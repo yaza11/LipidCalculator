@@ -66,10 +66,10 @@ def _lipid_example(lipid) -> dict | None:
 
 def _example(heads: tuple[str, ...], core: str, chains: tuple[str, ...] | None = None, **kwargs) -> dict | None:
     """Names (all conventions) and SMILES of an example lipid, None if it cannot be built or named"""
-    from LipidCalculator.structures.equivalence import n_chain_targets
+    from LipidCalculator.structures.equivalence import n_chain_sites
     from LipidCalculator.structures.lipid import Lipid
     if chains is None:
-        n = n_chain_targets(core) + sum(n_chain_targets(h) for h in heads)
+        n = n_chain_sites(core) + sum(n_chain_sites(h) for h in heads)
         chains = EXAMPLE_CHAINS[:n]
     try:
         return _lipid_example(Lipid(heads, core, chains, **kwargs))
@@ -84,7 +84,7 @@ def _core_names(core: str) -> dict[str, str]:
     out = {'pieces': core}
     try:
         lipid = Lipid(core=core)
-        for key, fmt in (('ArchLips', archlips.name), ('trivial', trivial.name)):
+        for key, fmt in (('ArchLips', archlips.format), ('trivial', trivial.format)):
             if (name := fmt(lipid)) is not None:
                 out[key] = name
     except Exception:
@@ -96,8 +96,8 @@ def _core_names(core: str) -> dict[str, str]:
 # backbones: glycerol, sphingoid
 # ---------------------------------------------------------------------------------------------------------------------
 def _backbone(name: str) -> Node:
-    from LipidCalculator.structures.pieces import CORE_VARIANTS, cores_of, \
-        get_smiles, find_core
+    from LipidCalculator.structures.pieces import CORE_VARIANTS, backbone_cores, \
+        piece_smiles, core_with_sites
     from LipidCalculator.structures.backbones import BACKBONES, Linkage
     from LipidCalculator.nomenclature import vocabulary
 
@@ -116,14 +116,14 @@ def _backbone(name: str) -> Node:
                                info=f'atoms of the chain in the core: {variant.smiles}'))
         sites.add(site_node)
     cores = Node('cores', 'group', info='variants of the backbone (pieces.json)')
-    for core in cores_of(name):
+    for core in backbone_cores(name):
         variant = CORE_VARIANTS[core]
-        cores.add(Node(core, 'core', names=_core_names(core), smiles=get_smiles(core),
+        cores.add(Node(core, 'core', names=_core_names(core), smiles=piece_smiles(core),
                        info=', '.join(f'{site}: {v}' for site, v in variant.sites)))
     if name == 'glycerol':
-        example_core = find_core('glycerol', sn1='acyl', sn2='acyl')
+        example_core = core_with_sites('glycerol', sn1='acyl', sn2='acyl')
     else:
-        example_core = find_core('sphingoid', base='sphingosine', N='acyl')
+        example_core = core_with_sites('sphingoid', base='sphingosine', N='acyl')
     classes = Node('lipid classes', 'group', info='head groups on the backbone and the class names of LIPID MAPS/ '
                                                   'MS-DIAL (first name written, all read)')
     for entry in vocabulary.classes(name):
@@ -135,8 +135,8 @@ def _backbone(name: str) -> Node:
         chains = None
         if name == 'sphingoid':
             # sphingoid base, N-acyl chain and the chains of the head groups
-            from LipidCalculator.structures.equivalence import n_chain_targets
-            chains = ('C18:1', 'C16:0') + EXAMPLE_CHAINS[:sum(n_chain_targets(h) for h in entry.heads)]
+            from LipidCalculator.structures.equivalence import n_chain_sites
+            chains = ('C18:1', 'C16:0') + EXAMPLE_CHAINS[:sum(n_chain_sites(h) for h in entry.heads)]
         classes.add(Node(entry.lipidmaps[0], 'class', names=names,
                          info=f'{" ".join(entry.heads) or "no head group"} on {name}'
                               + ('' if entry.write else ' (only read, not written)'),
@@ -192,9 +192,9 @@ def _prefix_key(prefix: str) -> tuple[int, int, int]:
 def _isoprenoid() -> Node:
     from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_cores, \
         archlips_core_specs
-    from LipidCalculator.structures.assembly import cores
-    from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES, BLOCK_CORE_RE
-    from LipidCalculator.structures.pieces import BLOCK_SPECS
+    from LipidCalculator.structures.assembly import core_infos
+    from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES, ISOPRENOID_SPEC_RE
+    from LipidCalculator.structures.pieces import ISOPRENOID_SPECS
     from LipidCalculator.nomenclature.conventions import trivial
     from LipidCalculator.structures.lipid import Lipid
 
@@ -202,7 +202,7 @@ def _isoprenoid() -> Node:
                                                     'type with polyols and chains, the chains with modifications')
     # presets of pieces.json by core type
     by_type: dict[str, list[tuple[str, str]]] = {
-        name: [(p, BLOCK_SPECS[p]) for p in info.presets] for name, info in cores().items() if info.kind == 'isoprenoid'}
+        name: [(p, ISOPRENOID_SPECS[p]) for p in info.presets] for name, info in core_infos().items() if info.kind == 'isoprenoid'}
     archlips_by_family: dict[str, dict[str, dict[str, list[str]]]] = defaultdict(lambda: defaultdict(
         lambda: defaultdict(list)))
     for name in archlips_core_specs():
@@ -233,11 +233,11 @@ def _isoprenoid() -> Node:
                                      'group')
                     for name in sorted(names):
                         names_ = {'ArchLips': name}
-                        if (t := trivial.name(Lipid(core=name))) is not None:
+                        if (t := trivial.format(Lipid(core=name))) is not None:
                             names_['trivial'] = t
                         ring_node.add(Node(name, 'archlips core', names=names_, smiles=structures[name],
-                                           spec=specs[name] if BLOCK_CORE_RE.fullmatch(specs[name]) else None,
-                                           info='' if BLOCK_CORE_RE.fullmatch(specs[name]) else
+                                           spec=specs[name] if ISOPRENOID_SPEC_RE.fullmatch(specs[name]) else None,
+                                           info='' if ISOPRENOID_SPEC_RE.fullmatch(specs[name]) else
                                            'stored as structure (cannot be built from isoprene units)'))
                     prefix_node.add(ring_node)
                 archlips.add(prefix_node)
@@ -252,7 +252,7 @@ def _isoprenoid() -> Node:
 def _trivial_by_core_type(presets: dict[str, list[tuple[str, str]]]) -> dict[str, list[Node]]:
     """Nodes of the trivial names, by the core type of their core"""
     from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_core_specs
-    from LipidCalculator.structures.isoprenoid.cores import BLOCK_CORE_RE
+    from LipidCalculator.structures.isoprenoid.cores import ISOPRENOID_SPEC_RE
     from LipidCalculator.nomenclature.conventions import lipidcalculator, trivial
 
     spec_of = {abbreviation: spec for entries in presets.values() for abbreviation, spec in entries}
@@ -261,18 +261,18 @@ def _trivial_by_core_type(presets: dict[str, list[tuple[str, str]]]) -> dict[str
     for name, (convention, other) in trivial.TRIVIAL_NAMES.items():
         lipid = trivial.parse(name)
         spec = spec_of.get(lipid.core, lipid.core)
-        core_type = m[1] if (m := BLOCK_CORE_RE.fullmatch(spec)) else lipid.core
+        core_type = m[1] if (m := ISOPRENOID_SPEC_RE.fullmatch(spec)) else lipid.core
         example = _example(lipid.heads, lipid.core, lipid.chains, core_chains=lipid.core_chains,
                            core_hydroxy=lipid.core_hydroxy)
         out[core_type].append(Node(name, 'core', names={'trivial': name, CONVENTION_LABELS[convention]: other,
-                                                        'blocks': lipidcalculator.name(lipid)},
-                                   spec=spec if BLOCK_CORE_RE.fullmatch(spec) else None, example=example))
+                                                        'blocks': lipidcalculator.format(lipid)},
+                                   spec=spec if ISOPRENOID_SPEC_RE.fullmatch(spec) else None, example=example))
     return out
 
 
 def _piece_smiles(abbreviation: str) -> str:
-    from LipidCalculator.structures.pieces import get_smiles
-    return get_smiles(abbreviation)
+    from LipidCalculator.structures.pieces import piece_smiles
+    return piece_smiles(abbreviation)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -289,7 +289,7 @@ def _head_kind(smiles: str) -> str:
 
 
 def _heads() -> Node:
-    from LipidCalculator.structures.pieces import HEAD_GROUPS, pieces_of
+    from LipidCalculator.structures.pieces import HEAD_GROUPS, pieces_in_groups
     from LipidCalculator.nomenclature import vocabulary
     from LipidCalculator.structures.equivalence import head_aliases
 
@@ -299,7 +299,7 @@ def _heads() -> Node:
         for head in entry.heads:
             classes[head].append(entry.lipidmaps[0])
     groups: dict[str, Node] = {}
-    for head, smiles in pieces_of(HEAD_GROUPS).items():
+    for head, smiles in pieces_in_groups(HEAD_GROUPS).items():
         names = {'pieces': head, 'ArchLips': archlips_names.get(head, head)}
         if classes.get(head):
             names['LIPID MAPS classes'] = ', '.join(classes[head])
@@ -312,7 +312,7 @@ def _heads() -> Node:
 
 
 def _other_cores(covered: set[str]) -> Node:
-    from LipidCalculator.structures.pieces import IPL_PIECES
+    from LipidCalculator.structures.pieces import PIECES_BY_GROUP
     from LipidCalculator.nomenclature import vocabulary
 
     group = Node('other cores', 'group')
@@ -342,7 +342,7 @@ def _other_cores(covered: set[str]) -> Node:
     sterols, rest = Node('sterols', 'group'), Node('more cores', 'group')
     carotenoids = Node('carotenoids', 'group')
     for group_name in ('core lipids', 'quinones', 'carotenoids'):
-        for entry in IPL_PIECES[group_name]:
+        for entry in PIECES_BY_GROUP[group_name]:
             core = entry['abbreviation']
             if core in covered:
                 continue
@@ -355,7 +355,7 @@ def _other_cores(covered: set[str]) -> Node:
 
 
 def building_block_tree() -> Node:
-    from LipidCalculator.structures.pieces import cores_of, IPL_PIECES
+    from LipidCalculator.structures.pieces import backbone_cores, PIECES_BY_GROUP
     from LipidCalculator.structures.backbones import BACKBONES
 
     root = Node('building blocks', 'root', info='LipidCalculator builds lipids from a core, head groups and chains; '
@@ -363,8 +363,8 @@ def building_block_tree() -> Node:
     root.add(*(_backbone(name) for name in BACKBONES))
     isoprenoid = _isoprenoid()
     root.add(isoprenoid)
-    covered = {core for name in BACKBONES for core in cores_of(name)}
-    covered |= {e['abbreviation'] for e in IPL_PIECES['core lipids'] if 'block' in e} | {'AR'}
+    covered = {core for name in BACKBONES for core in backbone_cores(name)}
+    covered |= {e['abbreviation'] for e in PIECES_BY_GROUP['core lipids'] if 'block' in e} | {'AR'}
     root.add(_other_cores(covered))
     root.add(_heads())
     return root
@@ -506,14 +506,14 @@ def _family_rule(family) -> str:
 
 def assembly_tree(rules=None) -> Node:
     """Families of the rules -> cores -> head group sites -> chains -> modifications, see the module docstring"""
-    from LipidCalculator.structures.assembly import Assembly, Rules, cores
-    rules = rules or Rules.load()
+    from LipidCalculator.structures.assembly import Assembly, AssemblyRules, core_infos
+    rules = rules or AssemblyRules.load()
     builder = _AssemblyTreeBuilder(rules)
     root = Node('assembly', 'root', info=rules.data.get('description', ''))
     start = Assembly()
     core_options = rules.options(start)
     for family, data in zip(rules.families, rules.data['families']):
-        children, n = builder.group(start, core_options, [c for c in cores() if rules.family(c) is family])
+        children, n = builder.group(start, core_options, [c for c in core_infos() if rules.family(c) is family])
         root.add(Node(family.name, 'family', info=data.get('help', ''), rule=_family_rule(family), site='family',
                       count=n, children=children))
     root.count = sum(c.count for c in root.children)

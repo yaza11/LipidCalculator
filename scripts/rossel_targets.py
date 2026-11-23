@@ -12,8 +12,8 @@ from rdkit import Chem
 from rdkit.Chem import Mol, rdMolDescriptors
 from rdkit.Chem.Descriptors import ExactMolWt
 
-from LipidCalculator.structures.build import ipl_automatic_bonds, \
-    remove_placeholder_atoms, get_struct
+from LipidCalculator.structures.build import build_lipid, \
+    remove_placeholder_atoms, smiles_of
 from LipidCalculator.chemistry.mol_utils import mol_from_str
 
 PATH_TABLE = r'C:\Users\Yannick Zander\Nextcloud2\Promotion\T-GUAYMAS\from_lipid_calculator\rossel_target_compounds.pickle'
@@ -56,14 +56,14 @@ mO = 15.994915
 
 
 def build(names: list[str]) -> Mol:
-    """ipl_automatic_bonds that also accepts hydroxylated cores, e.g. OH-AR (AR with a hydroxyl group at C3)"""
+    """build_lipid that also accepts hydroxylated cores, e.g. OH-AR (AR with a hydroxyl group at C3)"""
     core_hydroxy = 0
     pieces = []
     for name in names:
         if name.startswith('OH-'):
             name, core_hydroxy = name[3:], 1
         pieces.append(name)
-    return ipl_automatic_bonds(pieces, core_hydroxy=core_hydroxy)
+    return build_lipid(pieces, core_hydroxy=core_hydroxy)
 
 
 def main() -> pd.DataFrame:
@@ -77,7 +77,7 @@ def main() -> pd.DataFrame:
     for target, organisms in targets_to_organisms.items():
         names = target.split()
         mol = build(names)
-        head = remove_placeholder_atoms(mol_from_str(get_struct(names[0])))
+        head = remove_placeholder_atoms(mol_from_str(smiles_of(names[0])))
         core = build(names[1:])
 
         smiles[target] = Chem.MolToSmiles(mol)

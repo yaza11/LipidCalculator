@@ -48,9 +48,9 @@ def test_class_examples():
 
 def test_assembly_tree():
     """Every family of the rules is a node, the counts add up to the lipids that the rules allow"""
-    from LipidCalculator.structures.assembly import Rules
+    from LipidCalculator.structures.assembly import AssemblyRules
     from LipidCalculator.explorer.trees import assembly_tree
-    rules = Rules.load()
+    rules = AssemblyRules.load()
     root = assembly_tree(rules)
     assert [f.label for f in root.children] == [f.name for f in rules.families]
     assert root.count == sum(1 for _ in rules.walk())

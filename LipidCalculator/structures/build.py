@@ -24,7 +24,7 @@ CONVENTIONS for IPL naming
 - C atoms (and C=C double bonds) of a chain that are contained in the piece (e.g. the carbonyl carbon of acyl chains,
   C1-C5 of sphingosine) count to the chain length (lipid shorthand notation)
 - cores without Cs/ Rb placeholders (e.g. AR, GDGTs) can not be connected to chains, their isoprenoid chains are
-  given by core_chains, core_double_bonds, core_hydroxy and core_methyls of ipl_automatic_bonds instead, which are
+  given by core_chains, core_double_bonds, core_hydroxy and core_methyls of build_lipid instead, which are
   placed when the core is built from isoprene units (see isoprenoid/cores.py)
 """
 import logging
@@ -36,15 +36,15 @@ from rdkit.Chem.rdchem import Mol, Atom
 
 from LipidCalculator.structures.chains import CHAIN_PLACEHOLDER, Chain, is_chain
 from LipidCalculator.structures.pieces import PLACEHOLDER_ELEMENTS, \
-    HEAD_PLACEHOLDER, get_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, HEAD_GROUPS, CORE_GROUPS, \
-    CHAIN_PLACEHOLDERS, BLOCK_SPECS, ISOPRENOID_TEMPLATES, implicit_chain
-from LipidCalculator.structures.isoprenoid.cores import is_block_core, block_core_smiles, \
-    add_core_modifications, format_block_core, format_isoprenoid_chains, parse_block_spec, parse_isoprenoid_chains, \
+    HEAD_PLACEHOLDER, piece_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, HEAD_GROUPS, CORE_GROUPS, \
+    CHAIN_PLACEHOLDERS, ISOPRENOID_SPECS, ISOPRENOID_TEMPLATES, chain_in_piece
+from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, isoprenoid_spec_smiles, \
+    add_core_modifications, format_isoprenoid_spec, format_isoprenoid_chains, parse_isoprenoid_spec, parse_isoprenoid_chains, \
     CORE_TYPES
 from LipidCalculator.structures.isoprenoid.archlips_cores import is_archlips_core, archlips_core_smiles, \
     archlips_core_specs
 
-from LipidCalculator.chemistry.mol_utils import add_indices, mol_from_str, get_combined
+from LipidCalculator.chemistry.mol_utils import label_atom_indices, mol_from_str, combine_mols
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +58,8 @@ PIECE_NAME_PROP = 'ipl_piece'
 
 def _show(mol: Mol) -> None:
     import matplotlib.pyplot as plt
-    from LipidCalculator.drawing.plotting import mplt_mol
-    mplt_mol(mol)
+    from LipidCalculator.drawing.plotting import plot_mol
+    plot_mol(mol)
     plt.show()
 
 
@@ -69,7 +69,7 @@ def _combine_molecules_at_positions(
 ) -> Mol:
     """
     Combine molecules with single bonds at given atoms. Can either provide the index
-    (from plt_indices_bond) or placeholder atoms (if they are unique). Raises ValueError if a bond cannot be formed.
+    (from plot_mol_with_indices) or placeholder atoms (if they are unique). Raises ValueError if a bond cannot be formed.
 
     following https://asteeves.github.io/blog/2015/01/14/editing-in-rdkit/
     """
@@ -111,7 +111,7 @@ def _combine_molecules_at_positions(
         # idx of placeholder given, find bond atom
         return get_bond_atom_for_placeholder(combo, mol_pos).GetIdx(), mol_pos
 
-    combo = mols_or_combo if isinstance(mols_or_combo, Mol) else get_combined(mols_or_combo)
+    combo = mols_or_combo if isinstance(mols_or_combo, Mol) else combine_mols(mols_or_combo)
     em = Chem.EditableMol(combo)
     # form bonds between pairs of provided indices/ atoms (R1-Fr Rb-R2 --> R1-R2), then remove the placeholders
     placeholders_to_remove: list[int] = []
@@ -172,35 +172,35 @@ def remove_placeholder_atoms(mol: Mol) -> Mol:
     return Chem.RemoveHs(edmol.GetMol())
 
 
-def get_struct(inpt: str | tuple[int, int]) -> str:
+def smiles_of(name: str | tuple[int, int]) -> str:
     """SMILES (with placeholders) of a chain (str, e.g. 'C18:1;(2OH)', or tuple (length, double bonds)), an
     isoprenoid core built from isoprene units (e.g. GDGT(40:0_40:0(2cp))), an ArchLips core (e.g. GDGT-2a) or the
     name of an IPL piece. Raises KeyError if the name is unknown."""
-    if not isinstance(inpt, str):
-        assert len(inpt) == 2
-        return Chain(*inpt).smiles()
-    if is_chain(inpt):
-        return Chain.parse(inpt).smiles()
-    if is_block_core(inpt):
+    if not isinstance(name, str):
+        assert len(name) == 2
+        return Chain(*name).smiles()
+    if is_chain(name):
+        return Chain.parse(name).smiles()
+    if is_isoprenoid_spec(name):
         # isoprenoid core build from isoprene units, e.g. GDGT(40:0_40:0(2cp)) or AR(20:0_25:0)
-        return block_core_smiles(inpt)
-    if inpt in ABBREVIATIONS:
-        return get_smiles(inpt)
-    if is_archlips_core(inpt):
+        return isoprenoid_spec_smiles(name)
+    if name in ABBREVIATIONS:
+        return piece_smiles(name)
+    if is_archlips_core(name):
         # tetraether core of the ArchLips library, e.g. GDGT-2a
-        return archlips_core_smiles(inpt)
-    raise KeyError(f'structure with name {inpt} not found')
+        return archlips_core_smiles(name)
+    raise KeyError(f'structure with name {name} not found')
 
 
 def isoprenoid_spec(name: str) -> str | None:
     """Spec of isoprenoid/cores.py of a core: the name itself (e.g. GDGT(40:0_40:0(2cp))), a preset of pieces.json (e.g.
     GDGT0) or an ArchLips core (e.g. GDGT-2a); None for other cores"""
-    if is_block_core(name):
+    if is_isoprenoid_spec(name):
         return name
-    if name in BLOCK_SPECS:
-        return BLOCK_SPECS[name]
+    if name in ISOPRENOID_SPECS:
+        return ISOPRENOID_SPECS[name]
     spec = archlips_core_specs().get(name)
-    return spec if spec is not None and is_block_core(spec) else None
+    return spec if spec is not None and is_isoprenoid_spec(spec) else None
 
 
 def isoprenoid_core_smiles(core: str, core_chains: str | None = None, double_bonds: int = 0, hydroxy: int = 0,
@@ -218,12 +218,12 @@ def isoprenoid_core_smiles(core: str, core_chains: str | None = None, double_bon
     if spec is None:
         raise ValueError(f'{core} is not built from isoprene units, its chains cannot be modified')
     if core_chains:
-        core_type, chains, options = parse_block_spec(spec)
+        core_type, chains, options = parse_isoprenoid_spec(spec)
         new = parse_isoprenoid_chains(core_chains)
         if len(new) != len(chains):
             raise ValueError(f'{core} has {len(chains)} isoprenoid chain(s), got {len(new)} ({core_chains})')
-        spec = format_block_core(core_type, new, options)
-    return block_core_smiles(add_core_modifications(spec, double_bonds=double_bonds, hydroxy=hydroxy, methyls=methyls))
+        spec = format_isoprenoid_spec(core_type, new, options)
+    return isoprenoid_spec_smiles(add_core_modifications(spec, double_bonds=double_bonds, hydroxy=hydroxy, methyls=methyls))
 
 
 def default_isoprenoid_chains(core: str) -> str:
@@ -235,7 +235,7 @@ def default_isoprenoid_chains(core: str) -> str:
     spec = isoprenoid_spec(core)
     if spec is None:
         return ''
-    core_type, chains, _ = parse_block_spec(spec)
+    core_type, chains, _ = parse_isoprenoid_spec(spec)
     if any(layout.kind != 'single' for layout in CORE_TYPES[core_type].chains):
         return ''
     return format_isoprenoid_chains(chains)
@@ -263,22 +263,22 @@ def piece_group(name: str) -> str | None:
         return 'chain'
     if name in ABBREVIATION_TO_GROUP:
         return ABBREVIATION_TO_GROUP[name]
-    return 'core lipids' if is_block_core(name) or is_archlips_core(name) else None
+    return 'core lipids' if is_isoprenoid_spec(name) or is_archlips_core(name) else None
 
 
 def get_bonds_interactively(mols: Iterable[Mol]) -> list[tuple[int, int]]:
     """Draw a molecule with atom indices and ask for bonds between indices"""
-    from LipidCalculator.drawing.plotting import plt_indices_bond
-    plt_indices_bond(mols)
+    from LipidCalculator.drawing.plotting import plot_mol_with_indices
+    plot_mol_with_indices(mols)
     bond_positions = []
     while True:
-        inpt = input('Specify indices with gap inbetween: ')
-        if inpt == '':
+        name = input('Specify indices with gap inbetween: ')
+        if name == '':
             break
-        if inpt.count(' ') != 1:
+        if name.count(' ') != 1:
             print('indices must be separated by space')
             continue
-        p1, p2 = inpt.split(' ')
+        p1, p2 = name.split(' ')
         if not p1.isnumeric() or not p2.isnumeric():
             print('indices must be whole numbers')
             continue
@@ -295,7 +295,7 @@ def _assert_no_peroxide(mol: Mol, names: list[str]) -> None:
                          f'through (the core provides it)')
 
 
-def ipl_automatic_bonds(
+def build_lipid(
         names: Iterable[str],
         split_chain: bool = True,
         sort_chains: bool = True,
@@ -352,7 +352,7 @@ def ipl_automatic_bonds(
     # pieces (core and head groups) in the order of names, chains are added later
     piece_names: list[str] = [name for name, group in zip(names, groups) if group != 'chain']
     piece_groups: list[str] = [group for group in groups if group != 'chain']
-    mols: list[Mol] = [mol_from_str(core_structure if name == core and core_structure else get_struct(name))
+    mols: list[Mol] = [mol_from_str(core_structure if name == core and core_structure else smiles_of(name))
                        for name in piece_names]
     core_piece: int = piece_names.index(core)
     head_pieces: list[int] = [i for i, g in enumerate(piece_groups) if g in HEAD_GROUPS]
@@ -373,7 +373,7 @@ def ipl_automatic_bonds(
     assert len(chains) <= len(targets), \
         f'{"-".join(piece_names)} can take at most {len(targets)} chain(s), got {len(chains)}'
     # some pieces contain parts of the chain (e.g. the carbonyl carbon), the chain lengths include those
-    corrections: list[tuple[int, int]] = [implicit_chain(mols[i], idx) for i, idx, _ in targets]
+    corrections: list[tuple[int, int]] = [chain_in_piece(mols[i], idx) for i, idx, _ in targets]
     # chains with modifications are given at their positions and are not sorted
     if sort_chains and (len(chains) == 2) and (targets[0][0] == targets[1][0] == core_piece) \
             and not any(chain.is_modified for chain in chains):
@@ -414,7 +414,7 @@ def ipl_automatic_bonds(
         bond_pairs.append((_global(len(mols) - 1, chain_placeholder), _global(i, idx)))
 
     if idx_plt:
-        _show(add_indices(get_combined(mols)))
+        _show(label_atom_indices(combine_mols(mols)))
 
     # mark the atoms with the piece they come from (e.g. to collapse head groups in depictions)
     for i, piece_mol in enumerate(mols):
@@ -457,12 +457,12 @@ def interactively_build_molecule(plts: bool = False, always_manual=False) -> Mol
 
     if not always_manual:
         try:
-            return ipl_automatic_bonds(structs.split(','), plts=plts)
+            return build_lipid(structs.split(','), plts=plts)
         except Exception as e:
             print('automatic structure pairing failed:', e)
             print('enter bonds manually')
 
-    mols = [mol_from_str(get_struct(block)) for block in structs.split(',')]
+    mols = [mol_from_str(smiles_of(block)) for block in structs.split(',')]
     mol = _combine_molecules_at_positions(mols, get_bonds_interactively(mols))
     mol = remove_placeholder_atoms(mol)
     logger.info(f'successfully build molecule with formula {rdMolDescriptors.CalcMolFormula(mol)}')

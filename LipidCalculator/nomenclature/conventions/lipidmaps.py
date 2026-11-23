@@ -11,9 +11,9 @@ from functools import lru_cache
 from dataclasses import replace
 
 from LipidCalculator.structures.chains import Chain
-from LipidCalculator.structures.isoprenoid.cores import is_block_core, parse_block_core
+from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, parse_isoprenoid_spec_chains
 from LipidCalculator.structures.pieces import ABBREVIATION_TO_GROUP, CORE_GROUPS, \
-    CORE_VARIANTS, chain_targets, cores_of, find_core, get_smiles
+    CORE_VARIANTS, chain_placeholders, backbone_cores, core_with_sites, piece_smiles
 from LipidCalculator.structures.backbones import BACKBONES, SPHINGOID_BASES, SphingoidBase
 from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.structures.lipid import Lipid, NotSupported
@@ -44,10 +44,10 @@ GLYCERO_N_CHAINS: dict[str, int] = vocabulary.chain_counts()
 # class -> class of its lyso form
 LYSO_CLASS: dict[str, str] = vocabulary.lyso_classes()
 # glycerol cores (DAG, AEG, DEG)
-GLYCEROL_CORES: list[str] = cores_of('glycerol')
+GLYCEROL_CORES: list[str] = backbone_cores('glycerol')
 # sphingoid cores (CER, DHCER, PCER) -> oxygens of the sphingoid base in the name (;O2, ;O3)
 SPHINGO_CORES: dict[str, str] = {
-    core: f'O{SPHINGOID_BASES[CORE_VARIANTS[core].variant("base")].n_oxygens}' for core in cores_of('sphingoid')
+    core: f'O{SPHINGOID_BASES[CORE_VARIANTS[core].variant("base")].n_oxygens}' for core in backbone_cores('sphingoid')
 }
 # empty chain (lyso lipids, sphingoid bases)
 EMPTY: Chain = Chain(0, 0)
@@ -55,7 +55,7 @@ EMPTY: Chain = Chain(0, 0)
 
 def glycerol_core(sn1: str = 'acyl', sn2: str = 'acyl') -> str:
     """Glycerol core with the linkages (scaffolds.LINKAGES) of the chains, e.g. ('alkyl', 'acyl') --> AEG"""
-    return find_core('glycerol', sn1=sn1, sn2=sn2)
+    return core_with_sites('glycerol', sn1=sn1, sn2=sn2)
 
 
 def sphingoid_base(core: str) -> SphingoidBase:
@@ -65,7 +65,7 @@ def sphingoid_base(core: str) -> SphingoidBase:
 @lru_cache(maxsize=None)
 def sphingoid_base_double_bonds(core: str) -> int:
     """Double bonds of the sphingoid base that the core contains (1 for the 4E double bond of sphingosine)"""
-    return chain_targets(get_smiles(core))[BACKBONES['sphingoid'].chain_sites.index('base')][1]
+    return chain_placeholders(piece_smiles(core))[BACKBONES['sphingoid'].chain_sites.index('base')][1]
 
 
 @lru_cache(maxsize=None)
@@ -131,7 +131,7 @@ def parse(name: str) -> Lipid:
     """
     name = DOUBLE_BOND_POSITIONS.sub(r'\1', name)
     if m := re.fullmatch(r'CoQ(\d+)', name):
-        return Lipid(core='UQ', core_chains=f'{m[1]}:{m[1]}', family='MS-DIAL CoQ')
+        return Lipid(core='UQ', core_chains=f'{m[1]}:{m[1]}', parsed_as='MS-DIAL CoQ')
     # capture groups cls and rest (separated by space)
     m = re.fullmatch(r'(?P<cls>[A-Za-z0-9-]+) (?P<rest>.+)', name.strip())
     if m is None:
@@ -139,17 +139,17 @@ def parse(name: str) -> Lipid:
     cls, rest = CLASS_ALIASES.get(m['cls'], m['cls']), m['rest']
     if '(d' in rest:
         raise NotSupported('isotope labelled standard')
-    family = f'MS-DIAL {cls}'
+    parsed_as = f'MS-DIAL {cls}'
     if cls in MSDIAL_GLYCERO:
         rest = re.sub(r'-SN\d$', '', rest)
         if m := re.fullmatch(r'dO-(\d+):(\d+)(?:;O(\d?))?', rest):
             # dialkyl glycerols: isoprenoid ones are archaeols (the LIPID MAPS notation for archaeol)
             if (int(m[1]), int(m[2])) != (40, 0):
                 return Lipid(tuple(MSDIAL_GLYCERO[cls]), glycerol_core('alkyl', 'alkyl'), (f'C{m[1]}:{m[2]}',),
-                             family=family)
+                             parsed_as=parsed_as)
             n_oh = int(m[3] or 1) if m.group(0).count(';O') else 0
             return Lipid(heads=tuple(MSDIAL_GLYCERO[cls]), core='AR',
-                         core_chains=['20:0_20:0', '20:0(OH)_20:0', '20:0(OH)_20:0(OH)'][n_oh], family='archaeol')
+                         core_chains=['20:0_20:0', '20:0(OH)_20:0', '20:0(OH)_20:0(OH)'][n_oh], parsed_as='archaeol')
         # molecular species with _ (positions unknown) or / (sn-positions known, e.g. TG 16:0/18:1/18:2)
         c = GLYCERO_CHAIN
         if not re.fullmatch(rf'(?:[OP]-)?{c}(?:([_/]){c}(?:\1{c})*)?', rest):
@@ -180,7 +180,7 @@ def parse(name: str) -> Lipid:
             # sn-1 of the core glycerol is free
             chains = [EMPTY] + chains
         return Lipid(heads=tuple(MSDIAL_GLYCERO[cls]), core=glycerol_core('alkyl' if ether else 'acyl'),
-                     chains=tuple(map(str, chains)), family=family, unspecified=frozenset(unspecified))
+                     chains=tuple(map(str, chains)), parsed_as=parsed_as, unspecified_aspects=frozenset(unspecified))
     if cls in MSDIAL_SPHINGO:
         heads = list(MSDIAL_SPHINGO[cls])
         extra = []
@@ -206,23 +206,23 @@ def parse(name: str) -> Lipid:
             unspecified.add('chain distribution')  # the split into sphingoid base and N-acyl chain is a representative
         unspecified |= _oxygen_groups([acyl])
         core = sphingoid_core(n_oxygens, db, cls)
-        return Lipid(tuple(heads), core, tuple(map(str, (Chain(n, db), acyl, *extra))), family=family,
-                     unspecified=frozenset(unspecified))
+        return Lipid(tuple(heads), core, tuple(map(str, (Chain(n, db), acyl, *extra))), parsed_as=parsed_as,
+                     unspecified_aspects=frozenset(unspecified))
     if cls in MSDIAL_ACYL:
         if not re.fullmatch(CHAIN + r'(?:/' + CHAIN + r')?', rest):
             raise NotSupported(f'unknown {cls} notation')
         chains = [_read_chain(c) for c in rest.split('/')]
         # N-acyl amino acids with an esterified hydroxy fatty acid: the name does not give the position of the ester
         unspecified = _oxygen_groups(chains) | ({'oxygen functional groups'} if len(chains) > 1 else set())
-        return Lipid(core=MSDIAL_ACYL[cls], chains=tuple(map(str, chains)), family=family,
-                     unspecified=frozenset(unspecified))
+        return Lipid(core=MSDIAL_ACYL[cls], chains=tuple(map(str, chains)), parsed_as=parsed_as,
+                     unspecified_aspects=frozenset(unspecified))
     if cls in ('SE', 'ST'):
         # sterol (ester) skeletons are cores named like the database without the acyl chain
         if (s := re.fullmatch(r'(?P<key>.+?)(?:/|;FA )(?P<chain>' + CHAIN + r')', name)) \
                 and ABBREVIATION_TO_GROUP.get(s['key']) in CORE_GROUPS:
-            return Lipid(core=s['key'], chains=(str(_read_chain(s['chain'])),), family=family)
+            return Lipid(core=s['key'], chains=(str(_read_chain(s['chain'])),), parsed_as=parsed_as)
         if ABBREVIATION_TO_GROUP.get(name) in CORE_GROUPS:
-            return Lipid(core=name, family=family)
+            return Lipid(core=name, parsed_as=parsed_as)
         # e.g. names of other conventions with a chain after a space (SE 28:1 18:1)
         raise NotSupported(f'unknown sterol {name}')
     raise NotSupported(f'MS-DIAL class {cls}')
@@ -244,7 +244,7 @@ def _archaeol_dialkyl(lipid: Lipid) -> str | None:
     return f'dO-{n}:{db}' + ({0: '', 1: ';O'}.get(n_oh, f';O{n_oh}'))
 
 
-def name(lipid: Lipid) -> str | None:
+def format(lipid: Lipid) -> str | None:
     """LIPID MAPS shorthand at the level the building blocks define (sum composition for a single chain, molecular
     species for two chains), None for lipids without LIPID MAPS shorthand"""
     if len(lipid.heads) > 1:
@@ -256,7 +256,7 @@ def name(lipid: Lipid) -> str | None:
     except ValueError:  # chains the building blocks cannot build
         return None
     chains = all_chains
-    if core in GLYCEROL_CORES or core == 'AR' or (is_block_core(core) and parse_block_core(core)[0] == 'AR'):
+    if core in GLYCEROL_CORES or core == 'AR' or (is_isoprenoid_spec(core) and parse_isoprenoid_spec_chains(core)[0] == 'AR'):
         if head not in GLYCERO_CLASS:
             return None
         cls = GLYCERO_CLASS[head]

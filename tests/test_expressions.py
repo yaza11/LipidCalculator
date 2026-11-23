@@ -1,7 +1,7 @@
 """Rules of formulas and expressions (chemistry/composition.py), adduct notation and Lipid (structures/lipid.py)"""
 import pytest
 
-from LipidCalculator import Adduct, CompoundDict, ion_table
+from LipidCalculator import Adduct, Composition, ion_table
 from LipidCalculator.chemistry.composition import NEG_SIGN, parse_equation
 from LipidCalculator.structures.lipid import Lipid
 
@@ -23,8 +23,8 @@ from LipidCalculator.structures.lipid import Lipid
     ('', {}),
 ])
 def test_expressions(expr, expected):
-    assert CompoundDict(expr) == CompoundDict(expected)
-    assert parse_equation(expr) == CompoundDict(expected)
+    assert Composition(expr) == Composition(expected)
+    assert parse_equation(expr) == Composition(expected)
 
 
 @pytest.mark.parametrize('expr', [
@@ -40,7 +40,7 @@ def test_expressions(expr, expected):
 ])
 def test_invalid_expressions(expr):
     with pytest.raises(ValueError):
-        CompoundDict(expr)
+        Composition(expr)
 
 
 @pytest.mark.parametrize('composition', [
@@ -48,18 +48,18 @@ def test_invalid_expressions(expr):
     {'C': 2, 'H': -2, '-': 1}, {'C': 6, 'H': 12, 'O': 6},
 ])
 def test_formula_round_trip(composition):
-    cd = CompoundDict(composition)
-    assert CompoundDict(cd.formula) == cd
+    parsed = Composition(composition)
+    assert Composition(parsed.formula) == parsed
 
 
 def test_legacy_neg_sign():
-    assert CompoundDict.from_diff(f'C6{NEG_SIGN}O2') == CompoundDict('C6 - O2')
+    assert Composition.from_diff(f'C6{NEG_SIGN}O2') == Composition('C6 - O2')
 
 
 def test_named_parts():
-    assert CompoundDict('{PC 34:1}').formula == 'C42H82NO8P'
-    assert CompoundDict('{PG 34:1} - {DAG 34:1}') == CompoundDict('C3H7O5P')
-    assert CompoundDict('2 {Archaeol}') == CompoundDict('(C43H88O3)2')
+    assert Composition('{PC 34:1}').formula == 'C42H82NO8P'
+    assert Composition('{PG 34:1} - {DAG 34:1}') == Composition('C3H7O5P')
+    assert Composition('2 {Archaeol}') == Composition('(C43H88O3)2')
 
 
 @pytest.mark.parametrize('adduct, multiplicity, charge, mz', [

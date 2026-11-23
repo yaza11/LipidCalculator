@@ -1,9 +1,9 @@
 import numpy as np
 
-from LipidCalculator import CompoundDict
+from LipidCalculator import Composition
 from LipidCalculator.formulas.golden_rules import element_ratios, element_limits
 
-Composition: type = dict[str, int]
+Counts: type = dict[str, int]
 
 COMMON_ELEMENT_RANGES: dict[str, tuple[int, int]] = {
     'N': (0, 7),
@@ -14,13 +14,13 @@ ELEMENTS: list[str] = ["C", "H", "N", "O", "P", "S"]
 DEFAULT_ELEMENTS: dict[str, tuple[int, int | None]] = {el: COMMON_ELEMENT_RANGES.get(el, (0, None)) for el in ELEMENTS}
 
 
-def parse_composition(formula: str | CompoundDict | Composition) -> tuple[Composition, int]:
+def parse_composition(formula: str | Composition | Counts) -> tuple[Counts, int]:
     """Atoms and charge of a formula like C5H15NO4P+ (the charge is not part of the composition)"""
-    if isinstance(formula, CompoundDict):
-        cd = formula
+    if isinstance(formula, Composition):
+        composition = formula
     else:
-        cd = CompoundDict(formula)
-    return {el: int(n) for el, n in cd.atoms.items() if n}, int(cd.charge)
+        composition = Composition(formula)
+    return {el: int(n) for el, n in composition.atoms.items() if n}, int(composition.charge)
 
 
 def tolerance_da(mz: float | np.ndarray, tol_ppm: float | None, tol_mda: float | None) -> float | np.ndarray:
@@ -52,11 +52,11 @@ def golden_rules_element_maxima(mass: float) -> dict[str, int]:
     return {}
 
 
-def get_biggest_possible_bounds(
-        M_obs: float,
+def max_counts_for_mass(
+        target_mass: float,
         element_masses: list[float]
 ) -> tuple[list[int], list[int]]:
-    return [0] * len(element_masses), [int(np.ceil(M_obs / el_m)) for el_m in element_masses]
+    return [0] * len(element_masses), [int(np.ceil(target_mass / el_m)) for el_m in element_masses]
 
 
 def encode_ratio_constraints(
@@ -91,10 +91,10 @@ def get_min_max_ratios_extended() -> tuple[dict[tuple[str, str], float], dict[tu
 
 
 def get_common_element_bounds(
-        M_obs: float,
+        target_mass: float,
         elements: list[str]
 ) -> tuple[list[int], list[int]]:
-    lower, upper = get_biggest_possible_bounds(M_obs, [CompoundDict(el).mass for el in elements])
+    lower, upper = max_counts_for_mass(target_mass, [Composition(el).mass for el in elements])
     for el, (l, u) in COMMON_ELEMENT_RANGES.items():
         if el not in elements:
             continue

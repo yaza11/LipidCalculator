@@ -3,7 +3,7 @@ import time
 
 import numpy as np
 
-from LipidCalculator import CompoundDict
+from LipidCalculator import Composition
 from LipidCalculator.chemistry.composition import hill_formula as hill
 from LipidCalculator.formulas.constraints import FormulaConstraints
 from LipidCalculator.formulas.element_bounds import parse_composition
@@ -53,8 +53,8 @@ def test_formatting():
     assert ion_formula({'H': 15, 'C': 5, 'N': 1, 'O': 4, 'P': 1}, 1) == 'C5H15NO4P+'
     assert hill('C5H15NO4P+') == 'C5H15NO4P' and hill('C5H15NO4P+', with_charge=True) == 'C5H15NO4P+'
     assert parse_composition('C5H15NO4P+') == ({'C': 5, 'H': 15, 'N': 1, 'O': 4, 'P': 1}, 1)
-    assert CompoundDict('C5H15NO4P+').is_lewis and not CompoundDict('C5H14NO4P+').is_lewis
-    assert CompoundDict('C5H15NO4P+').DBE == -.5 and abs(CompoundDict('C5H15NO4P+').mz - 184.0733) < 1e-4
+    assert Composition('C5H15NO4P+').is_lewis and not Composition('C5H14NO4P+').is_lewis
+    assert Composition('C5H15NO4P+').DBE == -.5 and abs(Composition('C5H15NO4P+').mz - 184.0733) < 1e-4
     fc = FormulaConstraints.golden_rules()
     assert fc.check(GDGT_0)['ratios'] and fc.check(PC_34_1)['senior']
 

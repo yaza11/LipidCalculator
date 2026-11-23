@@ -1,5 +1,5 @@
 """
-Compositions (elemental counts) parsed from strings, see CompoundDict.
+Compositions (elemental counts) parsed from strings, see Composition.
 
 NOMENCLATURE
 ============
@@ -24,7 +24,7 @@ Expression (several parts, e.g. 'C6H12O6 - H2O', '- H2O + H', '2 H2O + Na+', '{P
 - the charges of the parts add up: 'C6H12O6 + Na+' has the charge +1, 'C6H12O6 - H+' the charge -1
 - an empty string is the empty composition
 
-Formatting (CompoundDict.formula) follows the same rules, so formatted compositions can be parsed again: positive
+Formatting (Composition.formula) follows the same rules, so formatted compositions can be parsed again: positive
 counts first, negative counts after ' - ' (e.g. 'C2 - H2O', '-H2O' if there are no positive counts), the charge is
 put on the positive part if there is one.
 """
@@ -40,7 +40,7 @@ from LipidCalculator.chemistry.valences import EL_TO_DBE, VALENCE_ELECTRONS, SEN
 from LipidCalculator.chemistry.isotope_data import isotope_mass, element_to_most_common_isotope_notation
 from LipidCalculator.chemistry.elements import elements
 
-# heavy minus sign, used by earlier versions to mark negative counts in formulas (only read by CompoundDict.from_diff)
+# heavy minus sign, used by earlier versions to mark negative counts in formulas (only read by Composition.from_diff)
 NEG_SIGN: str = chr(0x2796)
 ALPHABET: str = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 NUMBERS: str = '0123456789'
@@ -120,10 +120,10 @@ def lexer(s: str) -> str:
     return s_new
 
 
-def parse_formula(s: str) -> CompoundDict:
+def parse_formula(s: str) -> Composition:
     """Composition of a single formula (see the module docstring), use parse_expression for expressions"""
     if len(s) == 0:
-        return CompoundDict({})
+        return Composition({})
     if ' ' in s:
         raise ValueError(f'formula {s!r} contains spaces, separate the parts of an expression by " + " or " - "')
     # remove redundant brackets
@@ -148,13 +148,13 @@ def parse_formula(s: str) -> CompoundDict:
             break
 
     s = lexer(s)
-    to_eval = s.replace('{', 'CompoundDict({"').replace('}', '": 1}, skip_cleaning=True)')
-    cd = eval(to_eval) if to_eval else CompoundDict({}, skip_cleaning=True)
+    to_eval = s.replace('{', 'Composition({"').replace('}', '": 1}, skip_cleaning=True)')
+    composition = eval(to_eval) if to_eval else Composition({}, skip_cleaning=True)
 
     if charge != 0:
-        cd += CompoundDict({sign: charge}, skip_cleaning=True)
-    cd.clean()
-    return cd
+        composition += Composition({sign: charge}, skip_cleaning=True)
+    composition.clean()
+    return composition
 
 
 def _split_parts(expr: str) -> list[tuple[int, str]]:
@@ -188,20 +188,20 @@ def _split_parts(expr: str) -> list[tuple[int, str]]:
     return parts
 
 
-def _named_composition(name: str) -> CompoundDict:
+def _named_composition(name: str) -> Composition:
     """Composition of the molecule with a lipid name (any convention of LipidCalculator.nomenclature)"""
     from LipidCalculator.structures.lipid import Lipid
     return Lipid.parse(name).composition
 
 
-def parse_expression(expr: str, check_elements: bool = True) -> CompoundDict:
+def parse_expression(expr: str, check_elements: bool = True) -> Composition:
     """
     Composition of a formula or an expression of several parts, e.g. 'C6H12O6 - H2O', '- H2O + H', '2 H2O + Na+',
     '{PG 34:1} - {DAG 34:1}'. See the module docstring for the rules. check_elements: only allow element symbols
     (and isotopes of elements).
     """
     if not expr.strip():
-        return CompoundDict(check_elements=check_elements)
+        return Composition(check_elements=check_elements)
     if NEG_SIGN in expr:
         raise ValueError(f'{expr!r}: separate parts by " - " instead of {NEG_SIGN}')
     composition: dict[str, int | float] = {}
@@ -213,7 +213,7 @@ def parse_expression(expr: str, check_elements: bool = True) -> CompoundDict:
         if not part:
             raise ValueError(f'{expr} contains an empty part, separate parts by " + " or " - "')
         if part.startswith('{') and part.endswith('}') and part.count('{') == 1:
-            cd = _named_composition(part[1:-1].strip())
+            part_composition = _named_composition(part[1:-1].strip())
         elif '{' in part or '}' in part:
             raise ValueError(f'{part!r}: a name must be the whole part, e.g. "2 {{PC 34:1}}"')
         elif ' ' in part:
@@ -223,31 +223,31 @@ def parse_expression(expr: str, check_elements: bool = True) -> CompoundDict:
             raise ValueError(f'{part!r}: separate a multiplier from the formula by a space ("2 H2O") or use '
                              f'parentheses ("(H2O)2")')
         else:
-            cd = parse_formula(part)
-        for key, value in cd.composition.items():
+            part_composition = parse_formula(part)
+        for key, value in part_composition.composition.items():
             composition[key] = composition.get(key, 0) + sign * multiplier * value
     # whole numbers from decimal multipliers as int (0.5 C2H4 --> CH2)
     composition = {key: int(v) if isinstance(v, float) and v.is_integer() else v for key, v in composition.items()}
-    return CompoundDict(composition, check_elements=check_elements)
+    return Composition(composition, check_elements=check_elements)
 
 
-def parse_equation(eq: str, check_elements: bool = True) -> CompoundDict:
+def parse_equation(eq: str, check_elements: bool = True) -> Composition:
     """Same as parse_expression (kept for backwards compatibility)"""
     return parse_expression(eq, check_elements=check_elements)
 
 
-class CompoundDict:
+class Composition:
     """
     Elemental composition (element or isotope --> count, the charge under the keys '+' or '-') that supports
-    arithmetic: cd1 + cd2, cd1 - cd2, 2 * cd. Counts may be negative (differences, e.g. neutral losses).
+    arithmetic: a + b, a - b, 2 * a. Counts may be negative (differences, e.g. neutral losses).
 
     Create it from
     - a formula or an expression (see the module docstring for the rules):
-      CompoundDict('C6H12O6'), CompoundDict('C6H12O6 - H2O'), CompoundDict('2 H2O + Na+'),
-      CompoundDict('{PG 34:1} - {DAG 34:1}')
-    - a dict: CompoundDict({'C': 6, 'H': 12, 'O': 6}), CompoundDict({'H': 1, '+': 1})
-    - an rdkit molecule: CompoundDict.from_mol(mol)
-    - anything with a composition (Lipid, Compound, Mol, str, dict): CompoundDict.from_any(x)
+      Composition('C6H12O6'), Composition('C6H12O6 - H2O'), Composition('2 H2O + Na+'),
+      Composition('{PG 34:1} - {DAG 34:1}')
+    - a dict: Composition({'C': 6, 'H': 12, 'O': 6}), Composition({'H': 1, '+': 1})
+    - an rdkit molecule: Composition.from_mol(mol)
+    - anything with a composition (Lipid, Compound, Mol, str, dict): Composition.from_any(x)
     """
     _elements_sorting: list = 'C H'.split()
     _check_elements: bool = True
@@ -289,17 +289,17 @@ class CompoundDict:
         """Composition (including the net formal charge) of an rdkit molecule"""
         assert isinstance(mol, Mol), f'provided Molecule must be instance of {type(Mol)}, but got {type(mol)}'
         # CalcMolFormula appends the charge (e.g. C5H14NO+), the net charge is taken from the formal charges
-        cd = parse_formula(re.sub(r'[+-]\d*$', '', CalcMolFormula(mol)))
+        composition = parse_formula(re.sub(r'[+-]\d*$', '', CalcMolFormula(mol)))
         charge = GetFormalCharge(mol)
         if charge:
-            cd += cls({'+': charge})
-        return cd
+            composition += cls({'+': charge})
+        return composition
 
     @classmethod
     def from_any(cls, x) -> Self:
-        """Composition of a CompoundDict (returned as is), formula or expression (str), dict, rdkit molecule or an
+        """Composition of a Composition (returned as is), formula or expression (str), dict, rdkit molecule or an
         object with a composition attribute (e.g. Lipid, Compound)"""
-        if isinstance(x, CompoundDict):
+        if isinstance(x, Composition):
             return x
         if isinstance(x, str | dict):
             return cls(x)
@@ -311,8 +311,8 @@ class CompoundDict:
 
     @classmethod
     def from_elemental_dict(cls, ipt: dict[str, int | float]) -> Self:
-        cd = cls(ipt, skip_cleaning=True)
-        return cd
+        composition = cls(ipt, skip_cleaning=True)
+        return composition
 
     @classmethod
     def from_diff(cls, ipt: str) -> Self:
@@ -538,19 +538,19 @@ class CompoundDict:
         return self.__class__(self.composition.copy())
 
 
-def hill_formula(cd: CompoundDict | dict[str, int] | str, with_charge: bool = False) -> str:
+def hill_formula(composition: Composition | dict[str, int] | str, with_charge: bool = False) -> str:
     """
     Formula in Hill notation (C, H, then alphabetical; without C alphabetical), e.g. C5H15NO4P. with_charge: the
     charge is appended (C5H15NO4P+, C10H20O2+2), otherwise it is dropped.
     """
-    if isinstance(cd, dict):
-        comp = cd
-    elif isinstance(cd, CompoundDict):
-        comp = cd.composition
-    elif isinstance(cd, str):
-        comp = CompoundDict(cd).composition
+    if isinstance(composition, dict):
+        comp = composition
+    elif isinstance(composition, Composition):
+        comp = composition.composition
+    elif isinstance(composition, str):
+        comp = Composition(composition).composition
     else:
-        raise ValueError('cd must be either a str, dict or CompoundDict')
+        raise ValueError('composition must be a str, dict or Composition')
     charge = comp.get('+', 0) - comp.get('-', 0)
     comp = {el: n for el, n in comp.items() if el not in ('+', '-') and n != 0}
     if 'C' in comp:

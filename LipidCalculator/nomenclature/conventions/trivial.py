@@ -29,5 +29,5 @@ def _by_lipid() -> dict[Lipid, str]:
     return out
 
 
-def name(lipid: Lipid) -> str | None:
+def format(lipid: Lipid) -> str | None:
     return _by_lipid().get(lipid)

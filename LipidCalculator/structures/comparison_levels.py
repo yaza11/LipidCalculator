@@ -57,7 +57,7 @@ EVIDENCE_PATH: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'd
 # what the building blocks define
 # ---------------------------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
-class Features:
+class StructureFeatures:
     """Counts of a lipid's structural features (for isoprenoid cores from the spec of isoprenoid/cores.py)"""
     kind: str  # 'isoprenoid', 'quinone', 'template' (dimeric archaeols), 'fatty' or 'other'
     core_type: str | None = None  # isoprenoid core type (GDGT, AR, ...)
@@ -72,18 +72,18 @@ def _isoprenoid_chains(lipid):
     """(core type, chain blocks, the chains are positioned) of an isoprenoid core with the modifications of the
     lipid, None for other cores"""
     from LipidCalculator.structures.build import isoprenoid_spec
-    from LipidCalculator.structures.isoprenoid.cores import parse_block_spec, \
+    from LipidCalculator.structures.isoprenoid.cores import parse_isoprenoid_spec, \
         parse_isoprenoid_chains
     spec = isoprenoid_spec(lipid.core)
     if spec is None:
         return None
-    core_type, chains, _ = parse_block_spec(spec)
+    core_type, chains, _ = parse_isoprenoid_spec(spec)
     if lipid.core_chains:
         chains = parse_isoprenoid_chains(lipid.core_chains)
     return core_type, chains
 
 
-def features(lipid) -> Features:
+def features(lipid) -> StructureFeatures:
     from LipidCalculator.structures.isoprenoid.cores import parse_isoprenoid_chains
     from LipidCalculator.structures.pieces import ABBREVIATION_TO_GROUP, \
         ISOPRENOID_TEMPLATES
@@ -91,7 +91,7 @@ def features(lipid) -> Features:
     mods = dict(hydroxy=lipid.core_hydroxy, double_bonds=lipid.core_double_bonds, methyls=lipid.core_methyls)
     if (iso := _isoprenoid_chains(lipid)) is not None:
         core_type, chains = iso
-        return Features('isoprenoid', core_type, sum(c.total_cyclopentanes for c in chains),
+        return StructureFeatures('isoprenoid', core_type, sum(c.total_cyclopentanes for c in chains),
                         sum(c.total_cyclohexanes for c in chains),
                         mods['hydroxy'] + sum(c.total_hydroxy for c in chains),
                         mods['double_bonds'] + sum(c.n_double_bonds for c in chains),
@@ -100,28 +100,28 @@ def features(lipid) -> Features:
         template = ISOPRENOID_TEMPLATES[lipid.core]
         chains = parse_isoprenoid_chains(lipid.core_chains or template.isoprenoid_chains, in_units=template.in_units)
         kind = 'quinone' if ABBREVIATION_TO_GROUP.get(lipid.core) == 'quinones' else 'template'
-        return Features(kind, hydroxy=sum(c.total_hydroxy for c in chains),
+        return StructureFeatures(kind, hydroxy=sum(c.total_hydroxy for c in chains),
                         double_bonds=sum(c.n_double_bonds for c in chains))
     if lipid.chains:
         chains = [Chain.parse(c) for c in lipid.chains]
-        return Features('fatty', hydroxy=sum(c.n_hydroxy for c in chains),
+        return StructureFeatures('fatty', hydroxy=sum(c.n_hydroxy for c in chains),
                         double_bonds=sum(c.double_bonds for c in chains))
-    return Features('other')
+    return StructureFeatures('other')
 
 
 def _chain_sites(lipid):
-    from LipidCalculator.structures.assembly import cores, head_chain_sites
-    if lipid.core not in cores():
+    from LipidCalculator.structures.assembly import core_infos, head_chain_sites
+    if lipid.core not in core_infos():
         return ()
-    return cores()[lipid.core].chain_sites + tuple(s for h in lipid.heads for s in head_chain_sites(h))
+    return core_infos()[lipid.core].chain_sites + tuple(s for h in lipid.heads for s in head_chain_sites(h))
 
 
 def open_aspects(lipid) -> frozenset[str]:
-    """Aspects of the structure that the building blocks and the name they were parsed from (Lipid.unspecified)
+    """Aspects of the structure that the building blocks and the name they were parsed from (Lipid.unspecified_aspects)
     leave open, the builder places them by its rules"""
     from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_core_specs
     from LipidCalculator.structures.chains import Chain
-    from LipidCalculator.structures.isoprenoid.cores import is_block_core
+    from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec
     from LipidCalculator.structures.pieces import ISOPRENOID_TEMPLATES
     f = features(lipid)
     out = set()
@@ -129,7 +129,7 @@ def open_aspects(lipid) -> frozenset[str]:
         core_type, chains = _isoprenoid_chains(lipid)
         # positions are defined by an ArchLips core (a modeled regioisomer, see the evidence) or by a block spec with
         # positions; presets of pieces.json (GDGT2) and numbers without position are representatives
-        explicit_spec = is_block_core(lipid.core) and not any(
+        explicit_spec = is_isoprenoid_spec(lipid.core) and not any(
             c.n_cyclopentanes or c.n_cyclohexanes or c.n_hydroxy for c in chains)
         placed = (lipid.core in archlips_core_specs() or explicit_spec) and lipid.isomer is None
         if f.cyclopentanes + f.cyclohexanes and not placed:
@@ -162,14 +162,14 @@ def open_aspects(lipid) -> frozenset[str]:
         chains = [Chain.parse(c) for c in lipid.chains]
         sites = _chain_sites(lipid)
         implicit_db = sum(s.implicit[1] for s in sites)
-        # chains given per site are at their sites, names without sn positions (PC 16:0_18:1) set Lipid.unspecified
+        # chains given per site are at their sites, names without sn positions (PC 16:0_18:1) set Lipid.unspecified_aspects
         if len(chains) == 1 and len(sites) > 1:
             out |= {'chain distribution', 'sn positions'}
         if f.double_bonds > implicit_db:
             out.add('double bond positions')
         if any(c.hydroxy for c in chains):
             out.add('hydroxyl positions')
-    return frozenset(out | lipid.unspecified)
+    return frozenset(out | lipid.unspecified_aspects)
 
 
 def required_level(lipid) -> str:
@@ -242,7 +242,7 @@ def finest_common_level(mol, reference) -> str | None:
     return next((level for level in LEVELS if structure_key(mol, level) == structure_key(reference, level)), None)
 
 
-def agrees(lipid, reference) -> tuple[bool, str | None, str]:
+def matches_reference(lipid, reference) -> tuple[bool, str | None, str]:
     """(agrees at the level the lipid defines, finest common level, required level)"""
     common = finest_common_level(lipid.mol(), reference)
     required = required_level(lipid)
@@ -259,7 +259,7 @@ def _evidence() -> dict:
         return json.load(f)
 
 
-def _matches(match: dict, f: Features, lipid) -> bool:
+def _matches(match: dict, f: StructureFeatures, lipid) -> bool:
     rings = f.cyclopentanes + f.cyclohexanes
     checks = {
         'kind': lambda v: f.kind in v,

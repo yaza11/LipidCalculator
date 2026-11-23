@@ -34,9 +34,9 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from typing import Iterable, Iterator
 
-from LipidCalculator.structures.assembly import END, Assembly, Options, Rules, cores
+from LipidCalculator.structures.assembly import END, Assembly, Options, AssemblyRules, core_infos
 
-ATTESTED_PATH: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
+ATTESTATION_FILE: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
                                      'attested_combinations.json.gz')
 SOURCES: dict[str, str] = {
     'LMSD': 'LIPID MAPS Structure Database (curated structures)',
@@ -48,7 +48,7 @@ SOURCES: dict[str, str] = {
 RELAXABLE: tuple[str, ...] = ('heads', 'chains', 'modifications')
 WILDCARD: str = '*'
 # a path: core, head groups, chain values, modifications
-Path = tuple[str, tuple[str, ...], tuple, tuple[int, int, int]]
+AssemblyPath = tuple[str, tuple[str, ...], tuple, tuple[int, int, int]]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -75,18 +75,18 @@ def _sum_value(core: str, sites, chains: tuple[str, ...]) -> tuple[str, ...] | N
     return (str(Chain(carbons, double_bonds, hydroxy=hydroxy)),)
 
 
-def path_of(rules: Rules, lipid) -> Path | str:
+def assembly_path(rules: AssemblyRules, lipid) -> AssemblyPath | str:
     """The path of the lipid in the tree of the rules, or the reason why it has none"""
     from LipidCalculator.structures.build import default_isoprenoid_chains, \
         isoprenoid_spec
     from LipidCalculator.structures.isoprenoid.cores import format_isoprenoid_chains, \
-        parse_block_spec
+        parse_isoprenoid_spec
     mods = (lipid.core_double_bonds, lipid.core_hydroxy, lipid.core_methyls)
     heads = tuple(lipid.heads)
     spec = isoprenoid_spec(lipid.core)
     if spec is not None:
-        core_type, blocks, _ = parse_block_spec(spec)
-        if core_type not in cores():
+        core_type, blocks, _ = parse_isoprenoid_spec(spec)
+        if core_type not in core_infos():
             return f'isoprenoid core type {core_type} not in the tree'
         mode = rules._chain_mode(core_type)
         if mode == 'presets':
@@ -98,8 +98,8 @@ def path_of(rules: Rules, lipid) -> Path | str:
             text = lipid.core_chains or default_isoprenoid_chains(lipid.core) or format_isoprenoid_chains(blocks)
             chains = tuple(text.split('_'))
         core = core_type
-    elif lipid.core in cores():
-        core, info = lipid.core, cores()[lipid.core]
+    elif lipid.core in core_infos():
+        core, info = lipid.core, core_infos()[lipid.core]
         mode = rules._chain_mode(core)
         if info.kind == 'template':
             # the chains of the template if none are given (MK is MK(3:0))
@@ -124,17 +124,17 @@ def path_of(rules: Rules, lipid) -> Path | str:
         return 'core not in the tree'
     if any(mods) and spec is None:
         return 'modifications of a core that is not built from isoprene units'
-    if len(heads) > cores()[core].n_head_sites:
+    if len(heads) > core_infos()[core].n_head_sites:
         return 'more head groups than head group sites'
     return core, heads, chains, mods
 
 
-def _to_json(path: Path) -> list:
+def _to_json(path: AssemblyPath) -> list:
     core, heads, chains, mods = path
     return [core, list(heads), [list(c) if isinstance(c, tuple) else c for c in chains], list(mods)]
 
 
-def _from_json(item: list) -> Path:
+def _from_json(item: list) -> AssemblyPath:
     core, heads, chains, mods = item
     return core, tuple(heads), tuple(tuple(c) if isinstance(c, list) else c for c in chains), tuple(mods)
 
@@ -145,19 +145,19 @@ def _from_json(item: list) -> Path:
 class Attestation:
     """Attested paths with their sources"""
 
-    def __init__(self, paths: dict[Path, frozenset[str]], chain_mode: str | None = None, report: dict | None = None):
+    def __init__(self, paths: dict[AssemblyPath, frozenset[str]], chain_mode: str | None = None, report: dict | None = None):
         self.paths = paths
         self.chain_mode = chain_mode  # chain mode of the rules the paths were made for
         self.report = report or {}
 
     @classmethod
-    def from_lipids(cls, rules: Rules, items: Iterable[tuple[str, object]]) -> 'Attestation':
+    def from_lipids(cls, rules: AssemblyRules, items: Iterable[tuple[str, object]]) -> 'Attestation':
         """From (source, Lipid) pairs; the report counts per source the lipids with a path, those the rules allow and
         the reasons of those without path"""
-        paths: dict[Path, set[str]] = defaultdict(set)
+        paths: dict[AssemblyPath, set[str]] = defaultdict(set)
         report: dict[str, Counter] = defaultdict(Counter)
         for source, lipid in items:
-            path = path_of(rules, lipid)
+            path = assembly_path(rules, lipid)
             if isinstance(path, str):
                 report[source][f'no path: {path}'] += 1
                 continue
@@ -166,14 +166,14 @@ class Attestation:
             report[source]['path, allowed by the rules' if rules.contains(lipid) else 'path, outside the rules'] += 1
         return cls({p: frozenset(s) for p, s in paths.items()}, rules.chain_mode, {k: dict(v) for k, v in report.items()})
 
-    def save(self, path: str = ATTESTED_PATH) -> None:
+    def save(self, path: str = ATTESTATION_FILE) -> None:
         data = dict(sources=SOURCES, chain_mode=self.chain_mode, report=self.report,
                     paths=[_to_json(p) + [sorted(s)] for p, s in sorted(self.paths.items(), key=str)])
         with gzip.open(path, 'wt', encoding='utf-8') as f:
             json.dump(data, f, separators=(',', ':'))
 
     @classmethod
-    def load(cls, path: str = ATTESTED_PATH) -> 'Attestation':
+    def load(cls, path: str = ATTESTATION_FILE) -> 'Attestation':
         with gzip.open(path, 'rt', encoding='utf-8') as f:
             data = json.load(f)
         return cls({_from_json(item[:4]): frozenset(item[4]) for item in data['paths']}, data.get('chain_mode'),
@@ -209,11 +209,11 @@ def _next_values(keys: Iterable[tuple], prefix: tuple, end: bool = False) -> lis
     return out
 
 
-class AttestedRules(Rules):
+class AttestedRules(AssemblyRules):
     """The rules restricted to attested paths (strict mode) or with some steps from the rules (relax, see the module
     docstring). Generates lipids like Rules (walk, count), complete assemblies are allowed if their path is attested."""
 
-    def __init__(self, rules: Rules, attestation: Attestation, sources: Iterable[str] | None = None,
+    def __init__(self, rules: AssemblyRules, attestation: Attestation, sources: Iterable[str] | None = None,
                  relax: Iterable[str] = ()):
         super().__init__(rules.data, rules.chain_mode)
         if attestation.chain_mode != rules.chain_mode:
@@ -228,13 +228,13 @@ class AttestedRules(Rules):
         self.attestation = attestation
         self.trie = attestation.trie(self.sources, self.relax)
 
-    def with_chain_mode(self, chain_mode: str | None) -> 'Rules':
+    def with_chain_mode(self, chain_mode: str | None) -> 'AssemblyRules':
         raise NotImplementedError('the attestation is made for one chain mode, build one for the other mode')
 
     def contains(self, lipid) -> bool:
-        """Whether the lipid is in the attested (or relaxed) tree: its path (path_of) replayed step by step.
+        """Whether the lipid is in the attested (or relaxed) tree: its path (assembly_path) replayed step by step.
         Rules.contains cannot be used: its steps keep the chains of the lipid, the attestation has sum compositions"""
-        path = path_of(self, lipid)
+        path = assembly_path(self, lipid)
         if isinstance(path, str):
             return False
         core, heads, chains, mods = path
@@ -258,11 +258,11 @@ class AttestedRules(Rules):
 
     # --- structure: as many head groups as attested, chain steps for attested template chains ---
     def n_head_sites(self, core: str) -> int:
-        return super().n_head_sites(core) if 'heads' in self.relax else cores()[core].n_head_sites
+        return super().n_head_sites(core) if 'heads' in self.relax else core_infos()[core].n_head_sites
 
     def _chain_mode(self, core: str) -> str:
         mode = super()._chain_mode(core)
-        if mode == 'default' and cores()[core].kind == 'template' and 'chains' not in self.relax and any(
+        if mode == 'default' and core_infos()[core].kind == 'template' and 'chains' not in self.relax and any(
                 chains for by_chains in self.trie.get(core, {}).values() for chains in by_chains):
             return 'sites'  # e.g. BPG(0:0_20:0_20:0_20:0) of ArchLips
         return mode
@@ -279,7 +279,7 @@ class AttestedRules(Rules):
 
     def options(self, a: Assembly) -> Options | None:
         if a.core is None:
-            values = [c for c in cores() if c in self.trie]
+            values = [c for c in core_infos() if c in self.trie]
             return Options('core', 'core', f'attested cores ({len(values)})', lambda: values)
         if not a.heads_closed:
             if 'heads' in self.relax:
@@ -328,7 +328,7 @@ class AttestedRules(Rules):
             return replace(super().lipid(replace(a, chains=(core,))), isomer=isomer)
         return super().lipid(a)
 
-    def paths(self, a: Assembly = Assembly()) -> Iterator[Path]:
+    def paths(self, a: Assembly = Assembly()) -> Iterator[AssemblyPath]:
         """The attested paths below a (as walk, without building the lipids)"""
         options = self.options(a)
         if options is None:
@@ -343,10 +343,10 @@ class AttestedRules(Rules):
 # building the attestation from the reference library and LMSD
 # ---------------------------------------------------------------------------------------------------------------------
 def _parse_library_entry(entry: tuple[str, str]):
-    from LipidCalculator.databases.atlas import library_lipid
+    from LipidCalculator.databases.atlas import parse_library_name
     source, name = entry
     try:
-        return source, library_lipid(name)
+        return source, parse_library_name(name)
     except Exception:
         return source, None
 
@@ -375,14 +375,14 @@ def reference_lipids(library: str | None, lmsd: str | None, workers: int | None 
     """(source, Lipid) of the names of the reference library and LMSD, Lipid None if the name cannot be parsed"""
     import sqlite3
     from multiprocessing import Pool
-    from LipidCalculator.databases.atlas import source_label
+    from LipidCalculator.databases.atlas import library_source
     entries: list = []
     if library:
         with sqlite3.connect(f'file:{os.path.abspath(library)}?mode=ro', uri=True) as con:
             rows = con.execute('SELECT DISTINCT m.annotation_type, m.annotation_source, c.name_sirius '
                                'FROM compound_candidate c JOIN metaboscape_features m ON m.feature_id = c.feature_id '
                                'WHERE c.name_sirius IS NOT NULL').fetchall()
-        entries = sorted({(source_label(t, s).split(' (')[0], name) for t, s, name in rows})
+        entries = sorted({(library_source(t, s).split(' (')[0], name) for t, s, name in rows})
     records = []
     if lmsd:
         from LipidCalculator.databases.lmsd import read_sdf
@@ -393,13 +393,13 @@ def reference_lipids(library: str | None, lmsd: str | None, workers: int | None 
     return out
 
 
-def build(rules: Rules | None = None, library: str | None = None, lmsd: str | None = None,
+def build_attestation(rules: AssemblyRules | None = None, library: str | None = None, lmsd: str | None = None,
           workers: int | None = None) -> Attestation:
     """Attestation of the names of the reference library and LMSD (defaults of databases/atlas.py)"""
-    from LipidCalculator.databases.atlas import LMSD_PATH, REFERENCE_LIBRARY
+    from LipidCalculator.databases.atlas import LMSD_PATH, REFERENCE_LIBRARY_PATH
     _init_worker()
-    rules = rules or Rules.load()
-    lipids = reference_lipids(library or REFERENCE_LIBRARY, lmsd or LMSD_PATH, workers)
+    rules = rules or AssemblyRules.load()
+    lipids = reference_lipids(library or REFERENCE_LIBRARY_PATH, lmsd or LMSD_PATH, workers)
     unparsed = Counter(source for source, lipid in lipids if lipid is None)
     attestation = Attestation.from_lipids(rules, ((s, l) for s, l in lipids if l is not None))
     for source, n in unparsed.items():
@@ -412,9 +412,9 @@ if __name__ == '__main__':
     parser.add_argument('--library', default=None, help='reference library (msIO sqlite database)')
     parser.add_argument('--lmsd', default=None, help='LIPID MAPS Structure Database (SDF)')
     parser.add_argument('--workers', type=int, default=None)
-    parser.add_argument('--out', default=ATTESTED_PATH)
+    parser.add_argument('--out', default=ATTESTATION_FILE)
     args = parser.parse_args()
-    result = build(library=args.library, lmsd=args.lmsd, workers=args.workers)
+    result = build_attestation(library=args.library, lmsd=args.lmsd, workers=args.workers)
     result.save(args.out)
     print(f'{len(result.paths)} attested paths written to {args.out}')
     for source, counts in result.report.items():

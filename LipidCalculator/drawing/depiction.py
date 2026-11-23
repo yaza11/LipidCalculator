@@ -52,8 +52,8 @@ def _small_ring(atom: Chem.Atom) -> bool:
 
 
 def _head_label(piece: str) -> str:
-    from LipidCalculator.nomenclature.conventions.archlips import HEAD_MAP_REVERSE
-    return HEAD_MAP_REVERSE.get(piece, piece)
+    from LipidCalculator.nomenclature.conventions.archlips import ARCHLIPS_NAME_BY_HEAD
+    return ARCHLIPS_NAME_BY_HEAD.get(piece, piece)
 
 
 def collapse_heads(mol: Mol) -> Mol:

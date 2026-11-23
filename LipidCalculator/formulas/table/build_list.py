@@ -7,7 +7,7 @@ from multiprocessing import Pool
 
 import numpy as np
 
-from LipidCalculator import CompoundDict
+from LipidCalculator import Composition
 
 
 def get_vec() -> list[int]:
@@ -70,7 +70,7 @@ SUM_RANGES = {
 DBE_RANGE = (-3., 61.)
 ELEMENTS: list[str] = 'C H O N P S'.split()
 N_ELEMENTS: int = len(ELEMENTS)
-MASSES: list[float] = [CompoundDict(el).mass for el in ELEMENTS]
+MASSES: list[float] = [Composition(el).mass for el in ELEMENTS]
 ELEMENT_TO_INDEX: dict[str, int] = dict(zip(ELEMENTS, range(N_ELEMENTS)))
 # contribution of each atom to the DBE
 DBE: list[float] = [dict(C=1., H=-1 / 2, O=0., N=1 / 2, P=1 / 2, S=0.)[el] for el in ELEMENTS]

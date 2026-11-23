@@ -30,16 +30,16 @@ import pandas as pd
 from rdkit import Chem, RDLogger
 
 from LipidCalculator.chemistry.adduct import Adduct
-from LipidCalculator.chemistry.composition import CompoundDict, hill_formula
+from LipidCalculator.chemistry.composition import Composition, hill_formula
 from LipidCalculator.structures.isoprenoid.archlips_cores import TETRAETHER_FAMILIES, archlips_cores
 from LipidCalculator.structures.chains import Chain, max_double_bonds
-from LipidCalculator.structures.build import ipl_automatic_bonds
-from LipidCalculator.structures.pieces import IPL_PIECES, CORE_GROUPS, \
-    HEAD_GROUPS, chain_targets, cores_of, n_head_attachments, pieces_of
+from LipidCalculator.structures.build import build_lipid
+from LipidCalculator.structures.pieces import PIECES_BY_GROUP, CORE_GROUPS, \
+    HEAD_GROUPS, chain_placeholders, backbone_cores, n_head_attachments, pieces_in_groups
 from LipidCalculator.structures.lipid import Lipid
 from LipidCalculator.nomenclature.names import parse_name
 
-KENDRICK_FACTOR: float = 14.0 / CompoundDict('CH2').mass
+KENDRICK_FACTOR: float = 14.0 / Composition('CH2').mass
 ADDUCTS: dict[str, Adduct] = {name: Adduct(name) for name in ('[M+H]+', '[M+NH4]+', '[M+Na]+', '[M-H]-')}
 # formula changes within a class, their KMD shifts are given by kmd_shift
 KMD_SHIFTS: dict[str, str] = {
@@ -56,14 +56,14 @@ KMD_SHIFTS: dict[str, str] = {
 # Kendrick masses
 # ---------------------------------------------------------------------------------------------------------------------
 def nominal_mass(composition) -> int:
-    """Nominal mass (most common isotopes) of anything CompoundDict.from_any accepts"""
+    """Nominal mass (most common isotopes) of anything Composition.from_any accepts"""
     table = Chem.GetPeriodicTable()
-    return sum(table.GetMostCommonIsotope(el) * n for el, n in CompoundDict.from_any(composition).atoms.items())
+    return sum(table.GetMostCommonIsotope(el) * n for el, n in Composition.from_any(composition).atoms.items())
 
 
 def kendrick_factor(base: str = 'CH2') -> float:
     """nominal mass / exact mass of the base unit, e.g. 14 / 14.01565 for CH2"""
-    return nominal_mass(base) / CompoundDict(base).mass
+    return nominal_mass(base) / Composition(base).mass
 
 
 def kendrick_mass(mass, base: str = 'CH2'):
@@ -87,10 +87,10 @@ def kendrick_mass_defect(km):
 
 def kmd_shift(change: str) -> float:
     """KMD (nominal) change caused by a formula change"""
-    return nominal_mass(change) - kendrick_mass(CompoundDict(change).mass)
+    return nominal_mass(change) - kendrick_mass(Composition(change).mass)
 
 
-def kmd_row(composition: CompoundDict, **meta) -> dict:
+def kmd_row(composition: Composition, **meta) -> dict:
     """Formula, masses and KMDs of the neutral (or permanently charged) lipid and its adducts"""
     charge = composition.charge
     m = composition.mz if charge else composition.mass
@@ -123,37 +123,37 @@ def _standard_name(head: str, core: str, chains: list[str]) -> str:
         return ''
 
 
-def lipid_classes() -> tuple[pd.DataFrame, pd.DataFrame]:
+def class_kmds() -> tuple[pd.DataFrame, pd.DataFrame]:
     """KMDs of all cores and head-core combinations, and the combinations that could not be built"""
-    heads = list(pieces_of(HEAD_GROUPS).items())
+    heads = list(pieces_in_groups(HEAD_GROUPS).items())
     rows, failures = [], []
     for group in CORE_GROUPS:
-        for entry in IPL_PIECES[group]:
+        for entry in PIECES_BY_GROUP[group]:
             core, core_smiles = entry['abbreviation'], entry['SMILES']
             options = [('', None)] + (heads if n_head_attachments(core_smiles) else [])
             for head, head_smiles in options:
-                targets = chain_targets(core_smiles) + (chain_targets(head_smiles) if head_smiles else [])
+                targets = chain_placeholders(core_smiles) + (chain_placeholders(head_smiles) if head_smiles else [])
                 chains = _reference_chains(targets)
                 names = ([head] if head else []) + [core] + chains
                 try:
-                    mol = ipl_automatic_bonds(names, split_chain=False, sort_chains=False)
+                    mol = build_lipid(names, split_chain=False, sort_chains=False)
                 except Exception as e:
                     failures.append(dict(head=head, core=core, pieces=' '.join(names), error=str(e)[:200]))
                     continue
-                rows.append(kmd_row(CompoundDict.from_mol(mol), group=group, head=head, core=core,
+                rows.append(kmd_row(Composition.from_mol(mol), group=group, head=head, core=core,
                                     n_chains=len(chains), reference=' '.join(names),
                                     name=_standard_name(head, core, chains)))
     return pd.DataFrame(rows), pd.DataFrame(failures)
 
 
-def head_increments(classes: pd.DataFrame, core: str = 'AR') -> dict[str, CompoundDict]:
+def head_increments(classes: pd.DataFrame, core: str = 'AR') -> dict[str, Composition]:
     """Formula change caused by each head group, determined on the given core"""
     on_core = classes[classes.core == core].set_index('head').formula
-    base = CompoundDict(on_core[''])
-    return {head: CompoundDict(formula) - base for head, formula in on_core.items() if head}
+    base = Composition(on_core[''])
+    return {head: Composition(formula) - base for head, formula in on_core.items() if head}
 
 
-def archlips_classes(increments: dict[str, CompoundDict]) -> pd.DataFrame:
+def archlips_classes(increments: dict[str, Composition]) -> pd.DataFrame:
     """KMDs of the ArchLips cores (isomers grouped by formula), bare and with each head group"""
     by_formula: dict[str, list[str]] = defaultdict(list)
     for name, smiles in archlips_cores().items():
@@ -161,12 +161,12 @@ def archlips_classes(increments: dict[str, CompoundDict]) -> pd.DataFrame:
         if mol is None:
             logging.warning(f'could not parse SMILES of ArchLips core {name}')
             continue
-        by_formula[hill_formula(CompoundDict.from_mol(mol))].append(name)
+        by_formula[hill_formula(Composition.from_mol(mol))].append(name)
     rows = []
     for formula, names in by_formula.items():
         names = sorted(names)
         listed = ', '.join(names[:6]) + (f' (+{len(names) - 6})' if len(names) > 6 else '')
-        core = CompoundDict(formula)
+        core = Composition(formula)
         for head in ['', *increments]:
             rows.append(kmd_row(core + increments[head] if head else core, head=head, archlips_cores=listed,
                                 n_isomers=len(names)))
@@ -175,9 +175,9 @@ def archlips_classes(increments: dict[str, CompoundDict]) -> pd.DataFrame:
 
 # lipid families of the cores for the overview plot (in plotting order)
 TETRAETHER_CORE = re.compile('|'.join([*TETRAETHER_FAMILIES, 'BPD']))
-CORE_FAMILIES: dict[str, set[str]] = {
-    'glycerolipids': {*cores_of('glycerol'), 'DGTS', 'BL'},
-    'sphingolipids': {*cores_of('sphingoid'), 'SL'},
+PLOT_GROUPS: dict[str, set[str]] = {
+    'glycerolipids': {*backbone_cores('glycerol'), 'DGTS', 'BL'},
+    'sphingolipids': {*backbone_cores('sphingoid'), 'SL'},
     'sterol lipids': {'CE'},  # and all SE and ST cores
     'archaeal diethers': {'AR', 'BPG', 'PGPGP'},  # and all *-PA cores
     'tetraethers': set(),  # matched by TETRAETHER_CORE
@@ -191,7 +191,7 @@ FAMILY_COLORS: list[str] = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4
 def core_family(core: str, group: str) -> str:
     if group in ('quinones', 'carotenoids'):
         return group
-    for family, cores in CORE_FAMILIES.items():
+    for family, cores in PLOT_GROUPS.items():
         if core in cores:
             return family
     if core.startswith(('SE ', 'ST ')):
@@ -242,7 +242,7 @@ def bitumen_formulas(limits: dict = BITUMEN_LIMITS) -> pd.DataFrame:
     elements = ['C', 'H', 'N', 'O', 'S']
     df = pd.DataFrame(rows, columns=[*elements, 'DBE'])
     counts = df[elements].to_numpy()
-    df['mass'] = counts @ [CompoundDict(el).mass for el in elements]
+    df['mass'] = counts @ [Composition(el).mass for el in elements]
     df = df[(df.H >= 0) & df.mass.between(*limits['mass'])].reset_index(drop=True)
     df['KM'] = kendrick_mass(df.mass)
     df['KMD (nominal)'] = df[elements].to_numpy() @ [nominal_mass(el) for el in elements] - df.KM
@@ -282,10 +282,10 @@ def read_measured_features(db_path: str, default_adduct: str = '[M+H]+') -> pd.D
     adducts = {a: Adduct(a.replace(' ', '')) for a in features.adduct.unique()}
     features['M'] = [adducts[a].mz_to_mass(mz) for a, mz in zip(features.adduct, features.mz)]
     features['adduct'] = [repr(adducts[a]) for a in features.adduct]
-    return with_kendrick(features.drop(columns=['adduct_metaboscape', 'adduct_sirius']))
+    return add_kendrick_columns(features.drop(columns=['adduct_metaboscape', 'adduct_sirius']))
 
 
-def with_kendrick(measured: pd.DataFrame) -> pd.DataFrame:
+def add_kendrick_columns(measured: pd.DataFrame) -> pd.DataFrame:
     """Add KM and KMD to a table of measured features with their neutral masses (columns feature_id, M and
     adduct_source, where 'assumed' marks guessed adducts; optional: formula_sirius, name). Use it to bring features
     from other sources than read_measured_features."""
@@ -451,7 +451,7 @@ def plot_overview(classes: pd.DataFrame, archlips: pd.DataFrame, path: str,
         return df.assign(_x=x, _y=y)
 
     data, measured, bitumen, tgs = (coordinates(df) for df in (data, measured, bitumen, tgs))
-    colors = dict(zip(CORE_FAMILIES, FAMILY_COLORS))
+    colors = dict(zip(PLOT_GROUPS, FAMILY_COLORS))
     n_panels = 1 if measured is None else 2
     fig, axs = plt.subplots(1, n_panels, figsize=(7.5 * n_panels, 7.5 if polar else 7), sharex=True, sharey=True,
                             layout='constrained', squeeze=False,
@@ -475,14 +475,14 @@ def plot_overview(classes: pd.DataFrame, archlips: pd.DataFrame, path: str,
 
     # generated lipid classes, largest families first so that the small ones stay visible
     ax = axs[0, 0]
-    for family in sorted(CORE_FAMILIES, key=lambda f: -(data.family == f).sum()):
+    for family in sorted(PLOT_GROUPS, key=lambda f: -(data.family == f).sum()):
         sel = data[data.family == family]
         with_head = sel['head'] != ''
         ax.scatter(sel._x[with_head], sel._y[with_head], s=6, c=colors[family], lw=0, alpha=.85,
                    rasterized=True)
         ax.scatter(sel._x[~with_head], sel._y[~with_head], s=24, facecolors='white',
                    edgecolors=colors[family], lw=1.2, zorder=3)
-    handles = [_marker(colors[f], f'{f} ({(data.family == f).sum()})') for f in CORE_FAMILIES]
+    handles = [_marker(colors[f], f'{f} ({(data.family == f).sum()})') for f in PLOT_GROUPS]
     handles.append(_marker(MUTED, 'core without head group', ms=7, face='white'))
     _legend_below(ax, handles + shared_handles, ncols=2)
     _style_axes(ax, 'generated lipid classes', base, polar)
@@ -533,17 +533,17 @@ def plot_overview(classes: pd.DataFrame, archlips: pd.DataFrame, path: str,
 # ---------------------------------------------------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------------------------------------------------
-def main(out_dir: str, measured: str | pd.DataFrame | None = None,
+def write_kmd_overview(out_dir: str, measured: str | pd.DataFrame | None = None,
          clusters: str | pd.DataFrame | None = None, base: str = 'CH2', polar: bool = False) -> None:
     """measured: feature database (read_measured_features) or a table of measured features with neutral masses
-    (with_kendrick)
+    (add_kendrick_columns)
     clusters: cluster table (read_clusters, or its csv path) to color the measured features by cluster
     base: base unit of the Kendrick masses in the plot (the tables are CH2 based), polar: polar plot"""
     RDLogger.DisableLog('rdApp.*')
     logging.disable(logging.WARNING)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        classes, failures = lipid_classes()
+        classes, failures = class_kmds()
     archlips = archlips_classes(head_increments(classes))
     tgs = tg_series()
     shifts = pd.DataFrame([{'change': k, 'formula': hill_formula(v), 'KMD shift': round(kmd_shift(v), 5)}
@@ -554,7 +554,7 @@ def main(out_dir: str, measured: str | pd.DataFrame | None = None,
     if len(failures):
         tables['build_failures'] = failures
     if measured is not None:
-        measured = read_measured_features(measured) if isinstance(measured, str) else with_kendrick(measured)
+        measured = read_measured_features(measured) if isinstance(measured, str) else add_kendrick_columns(measured)
         reference = pd.concat([classes, archlips])[['KM', 'KMD (nominal)']]
         measured['KMD (nominal)'] = _nominal_kmd(measured.KM, reference)
         measured['TG (5 ppm)'] = match_mass(measured.M, tgs)
@@ -584,4 +584,4 @@ if __name__ == '__main__':
                                                       '(default), H2, O, CO2, C5H8')
     parser.add_argument('--polar', action='store_true', help='polar plot: angle KMD (one turn per mass unit), radius Kendrick mass')
     args = parser.parse_args()
-    main(args.out_dir, args.measured, args.clusters, args.base, args.polar)
+    write_kmd_overview(args.out_dir, args.measured, args.clusters, args.base, args.polar)

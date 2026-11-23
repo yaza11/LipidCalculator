@@ -8,8 +8,8 @@ from rdkit.Chem import Mol
 from rdkit.Chem.Draw import rdMolDraw2D
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
-from LipidCalculator import CompoundDict
-from LipidCalculator.chemistry.mol_utils import add_indices, get_combined
+from LipidCalculator import Composition
+from LipidCalculator.chemistry.mol_utils import label_atom_indices, combine_mols
 import logging
 
 logger = logging.getLogger(__name__)
@@ -28,8 +28,8 @@ def mol_to_img(mol: Mol, res_pixels: int = 1000, aspect_ratio: float = 9 / 16, r
         Chem.SanitizeMol(mol_plot)
         f_orig = CalcMolFormula(mol)
         f_plot = CalcMolFormula(mol_plot)
-        if CompoundDict(f_orig) != CompoundDict(f_plot):
-            diff = (CompoundDict(f_orig) - CompoundDict(f_plot)).formula
+        if Composition(f_orig) != Composition(f_plot):
+            diff = (Composition(f_orig) - Composition(f_plot)).formula
             logger.warning(f'while making H atoms implicit for mol with formula {f_orig}, formula changed by {diff}')
     else:
         mol_plot = mol
@@ -43,7 +43,7 @@ def mol_to_img(mol: Mol, res_pixels: int = 1000, aspect_ratio: float = 9 / 16, r
     return img
 
 
-def mplt_mol(mol: Mol, res_pixels=1000, ax: plt.Axes = None, **kwargs) -> plt.Axes:
+def plot_mol(mol: Mol, res_pixels=1000, ax: plt.Axes = None, **kwargs) -> plt.Axes:
     img = mol_to_img(mol, **kwargs)
 
     # img = Draw.MolToImage(mol, size=(res_pixels, round(9 / 16 * res_pixels)))
@@ -55,11 +55,11 @@ def mplt_mol(mol: Mol, res_pixels=1000, ax: plt.Axes = None, **kwargs) -> plt.Ax
     return ax
 
 
-def plt_indices_bond(mols: Iterable[Mol] | Mol, **kwargs) -> plt.Axes:
+def plot_mol_with_indices(mols: Iterable[Mol] | Mol, **kwargs) -> plt.Axes:
     if isinstance(mols, Mol):
         combo = mols
     else:
-        combo: Mol = get_combined(mols)
-    combo = add_indices(combo)
+        combo: Mol = combine_mols(mols)
+    combo = label_atom_indices(combo)
 
-    return mplt_mol(combo, **kwargs)
+    return plot_mol(combo, **kwargs)

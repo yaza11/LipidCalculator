@@ -2,8 +2,8 @@ from rdkit import Chem
 from rdkit.Chem import Mol, Atom, AddHs, BondType
 
 from LipidCalculator.ms2.fragmentation.common import SUPPORTED_HETEROATOMS
-from LipidCalculator.drawing.plotting import plt_indices_bond
-from LipidCalculator.chemistry.mol_utils import check_hs_treated_as_neighbors
+from LipidCalculator.drawing.plotting import plot_mol_with_indices
+from LipidCalculator.chemistry.mol_utils import has_explicit_hs
 
 SUPPORTED_OTHER_ATOMS = SUPPORTED_HETEROATOMS.copy()
 SUPPORTED_OTHER_ATOMS.add('C')
@@ -12,7 +12,7 @@ SUPPORTED_OTHER_ATOMS.add('C')
 def find_inductive_cleavage_positions(mol: Chem.Mol) -> list[tuple[int, int]]:
     # need heteroatom with charge
     # need atom with single bond to heteroatom
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
     possible_inductive_cleavage_positions: list[tuple[int, int]] = []
     for atom in mol.GetAtoms():
         if (atom.GetFormalCharge() <= 0) or (atom.GetSymbol() not in SUPPORTED_HETEROATOMS):
@@ -28,7 +28,7 @@ def find_inductive_cleavage_positions(mol: Chem.Mol) -> list[tuple[int, int]]:
     return possible_inductive_cleavage_positions
 
 
-def get_inductively_cleaved(
+def cleave_inductive(
         mol: Mol, other_atom_idx: int, hetero_atom_idx: int, plts: bool = False
 ) -> list[Mol]:
     """
@@ -38,7 +38,7 @@ def get_inductively_cleaved(
 
     The other part (with the heteroatom) is considered the neutral loss
     """
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
     # Clone the molecule
     rw_mol = Chem.RWMol(Mol(mol))
 
@@ -60,7 +60,7 @@ def get_inductively_cleaved(
     rw_mol.RemoveBond(c_atom.GetIdx(), hetero_atom.GetIdx())
 
     if plts:
-        plt_indices_bond([rw_mol])
+        plot_mol_with_indices([rw_mol])
 
     # Sanitize before fragmenting
     Chem.SanitizeMol(rw_mol)
@@ -76,9 +76,9 @@ if __name__ == "__main__":
     # mol = AddHs(Chem.MolFromSmiles('CC[O+]CC'))
     mol = AddHs(Chem.MolFromSmiles('[OH3+]'))
     # draw with indices
-    plt_indices_bond(mol, remove_hs=False)
+    plot_mol_with_indices(mol, remove_hs=False)
 
     print(find_inductive_cleavage_positions(mol))
 
-    frags = get_inductively_cleaved(mol, 1, 2)
-    plt_indices_bond(frags, remove_hs=False)
+    frags = cleave_inductive(mol, 1, 2)
+    plot_mol_with_indices(frags, remove_hs=False)

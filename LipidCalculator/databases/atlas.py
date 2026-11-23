@@ -15,7 +15,7 @@ All combinations of cores, head groups and chains that the rules of assembly_rul
 categories are those of the families of the rules):
 - cores with fatty chain sites (DAG, DEG, AEG, CER, CAR, CE, ...): without head group and with every head group,
   chains as sum compositions (e.g. PC 34:1), per chain 12-24 carbons with up to 6 double bonds (methylene-interrupted).
-  The sum composition is split over the chain sites like ipl_automatic_bonds does, sphingolipids are given with an 18
+  The sum composition is split over the chain sites like build_lipid does, sphingolipids are given with an 18
   carbon sphingoid base (lipidmaps.split_sphingoid_sum), so their names are at the species level
 - archaeols: every head group, isoprenoid chains of 20 or 25 carbons with up to one double bond per isoprene unit,
   0 or 1 hydroxyl group
@@ -69,10 +69,10 @@ from rdkit import Chem, RDLogger
 from tqdm import tqdm
 
 from LipidCalculator.structures.isoprenoid.archlips_cores import TETRAETHER_FAMILIES
-from LipidCalculator.structures.assembly import RULES_PATH, Rules
+from LipidCalculator.structures.assembly import RULES_FILE, AssemblyRules
 from LipidCalculator.structures.chains import Chain, spread
-from LipidCalculator.structures.pieces import HEAD_GROUPS, chain_targets, \
-    pieces_of, get_smiles
+from LipidCalculator.structures.pieces import HEAD_GROUPS, chain_placeholders, \
+    pieces_in_groups, piece_smiles
 from LipidCalculator.analysis.kendrick import kendrick_mass, kendrick_mass_defect, nominal_mass
 from LipidCalculator.databases.lmsd import FIELDS, LMSD
 from LipidCalculator.nomenclature import all_names
@@ -81,14 +81,14 @@ from LipidCalculator.structures.lipid import Lipid
 from LipidCalculator.nomenclature.conventions.archlips import head_abbreviation
 from LipidCalculator.structures.lipid import NotSupported
 from LipidCalculator.nomenclature.conventions.goslin import normalize as normalize_shorthand
-from LipidCalculator.nomenclature.vocabulary import BACKBONES
+from LipidCalculator.nomenclature.vocabulary import CORES_BY_BACKBONE
 
 logger = logging.getLogger(__name__)
 
 # used for lookups: spectral library (msIO database) with ArchLips, MP1, MS-DIAL and MSMS-Public entries, and the
 # LIPID MAPS Structure Database (SDF download, see databases/lmsd.py); the environment variables (also used by
 # the tests in tests/) take precedence over the defaults
-REFERENCE_LIBRARY: str = os.environ.get(
+REFERENCE_LIBRARY_PATH: str = os.environ.get(
     'LIPIDCALCULATOR_TEST_DB', r"C:\Users\Yannick Zander\Downloads\library_arch_mp1_msdial_jul.sqlite")
 LMSD_PATH: str = os.environ.get('LIPIDCALCULATOR_LMSD', r"C:\Users\Yannick Zander\Downloads\LMSD_sdf\LMSD_sdf\LMSD.sdf")
 
@@ -98,9 +98,9 @@ NAME_CONVENTIONS: tuple[str, ...] = ('standard', 'pieces', 'blocks', 'archlips',
 # ---------------------------------------------------------------------------------------------------------------------
 # combinations
 # ---------------------------------------------------------------------------------------------------------------------
-def iter_lipids(rules: Rules | None = None) -> Iterator[tuple[str, Lipid]]:
+def iter_lipids(rules: AssemblyRules | None = None) -> Iterator[tuple[str, Lipid]]:
     """(category, lipid) of all combinations that the rules allow (assembly_rules.json, see assembly.py)"""
-    yield from (rules or Rules.load()).walk()
+    yield from (rules or AssemblyRules.load()).walk()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -115,8 +115,8 @@ def _quiet() -> None:
 
 def _species_fallback(lipid: Lipid) -> Lipid:
     """Split a sum composition so that every chain contains at least the carbons and double bonds of its piece (the
-    even split of ipl_automatic_bonds may put a double bond of the core into the wrong chain)"""
-    targets = [t for piece in (lipid.core, *lipid.heads) for t in chain_targets(get_smiles(piece))]
+    even split of build_lipid may put a double bond of the core into the wrong chain)"""
+    targets = [t for piece in (lipid.core, *lipid.heads) for t in chain_placeholders(piece_smiles(piece))]
     chain = Chain.parse(lipid.chains[0])
     n = len(targets)
     min_db = [db for _, db in targets]
@@ -147,7 +147,7 @@ def compound_row(category: str, lipid: Lipid) -> dict:
     except Exception as e:  # all lipids have a pieces name, the other conventions are optional
         logger.info(f'names of {lipid} failed: {e}')
         from LipidCalculator.nomenclature.conventions import piece_list
-        names = {'standard': piece_list.name(lipid), 'pieces': piece_list.name(lipid)}
+        names = {'standard': piece_list.format(lipid), 'pieces': piece_list.format(lipid)}
 
     comp = Counter(a.GetSymbol() for a in Chem.AddHs(mol).GetAtoms())
     mass = float(lipid.mass)
@@ -198,7 +198,7 @@ def _build(job: tuple[str, Lipid, str | None]) -> tuple[bool, dict]:
         return True, compound_row(category, lipid) | dict(attested_sources=attested)
     except Exception as e:
         from LipidCalculator.nomenclature.conventions import piece_list
-        return False, dict(category=category, pieces=piece_list.name(lipid), error=f'{type(e).__name__}: {e}'[:500])
+        return False, dict(category=category, pieces=piece_list.format(lipid), error=f'{type(e).__name__}: {e}'[:500])
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -210,7 +210,7 @@ _SPECIES = re.compile(r'^(.+?) ?((?:\d+:\d+[/_])+\d+:\d+)$')
 _ISOMER = re.compile(rf'^(.*(?:{"|".join(TETRAETHER_FAMILIES).lower()})-(?:\d|cren))[a-z]$')
 
 
-def normalize_name(name: str) -> str:
+def library_match_key(name: str) -> str:
     """Case insensitive, chain separators / and _ are equal, PE-DAG(16:0/18:1) is PE-DAG 16:0/18:1, MS-DIAL ;2O is
     ;O2, double bond positions (9Z) are removed"""
     name = _DOUBLE_BOND_POSITIONS.sub('', name.strip())
@@ -228,7 +228,7 @@ def library_name_keys(name: str) -> list[tuple[str, str]]:
     for part in name.split(';' + ' '):
         if not part or part.startswith('['):  # adduct
             continue
-        key = normalize_name(part)
+        key = library_match_key(part)
         keys.append((key, 'name'))
         if m := _SPECIES.match(key):  # sum composition of the species
             chains = [tuple(map(int, c.split(':'))) for c in m[2].split('_')]
@@ -240,32 +240,32 @@ def library_name_keys(name: str) -> list[tuple[str, str]]:
 
 
 # names created with LipidCalculator, e.g. 'PG-DAG 37:3; [M+NH4]+; PG-DAG(11:0/26:3)'
-GENERATED_NAME = re.compile(r'^(?P<head>[\w-]+?)-(?P<core>DAG|AEG|DEG)\s(?P<n>\d+):(?P<db>\d+);\s*\[[^\]]*\][+-]?'
+LIPIDCALCULATOR_NAME_RE = re.compile(r'^(?P<head>[\w-]+?)-(?P<core>DAG|AEG|DEG)\s(?P<n>\d+):(?P<db>\d+);\s*\[[^\]]*\][+-]?'
                             r'(?:;\s*[\w-]+\((?P<n1>\d+):(?P<db1>\d+)/(?P<n2>\d+):(?P<db2>\d+)\))?$')
 
 
-def library_lipid(name: str) -> Lipid:
+def parse_library_name(name: str) -> Lipid:
     """Lipid of a database name (ArchLips names, MS-DIAL names or names generated with LipidCalculator), raises
     NotSupported"""
     # isotopologues have the same formula
     name = re.sub(r'\[M\+\d\]$', '', name)
     # e.g. 'MK8:8; [M+NH4]+; MK(8:8)', the last part is the lipid name
-    if (m := re.fullmatch(r'[^;]+;\s*\[[^\]]*\][+-]?;\s*(?P<lipid>[^;]+)', name)) and not GENERATED_NAME.match(name):
+    if (m := re.fullmatch(r'[^;]+;\s*\[[^\]]*\][+-]?;\s*(?P<lipid>[^;]+)', name)) and not LIPIDCALCULATOR_NAME_RE.match(name):
         name = m['lipid'].strip()
-    if m := GENERATED_NAME.match(name):
+    if m := LIPIDCALCULATOR_NAME_RE.match(name):
         heads = () if m['head'] == 'C' else (head_abbreviation(m['head']),)
         if m['n1'] is not None:
             chains = (f'C{m["n1"]}:{m["db1"]}', f'C{m["n2"]}:{m["db2"]}')
         else:
             chains = (f'C{m["n"]}:{m["db"]}',)
-        return Lipid(heads, m['core'], chains, family='LipidCalculator')
+        return Lipid(heads, m['core'], chains, parsed_as='LipidCalculator')
     try:
         return archlips.parse(name)
     except NotSupported:
         return lipidmaps.parse(name)
 
 
-def source_label(annotation_type: str | None, reference: str | None) -> str:
+def library_source(annotation_type: str | None, reference: str | None) -> str:
     t = annotation_type or ''
     if t.startswith('Archlips'):
         return 'ArchLips'
@@ -309,7 +309,7 @@ class ReferenceLibrary:
                     key = Chem.InchiToInchiKey(inchi if inchi.startswith('InChI=') else 'InChI=' + inchi)
                     blocks[inchi] = key.split('-')[0] if key else None
                 block = blocks.get(inchi) if inchi else None
-                self.entries[fid] = (fid, name, source_label(a_type, a_source), a_type, clean_reference(a_source),
+                self.entries[fid] = (fid, name, library_source(a_type, a_source), a_type, clean_reference(a_source),
                                      adduct, mz, block)
                 for key, kind in library_name_keys(name):
                     self.by_name[key].append((fid, kind))
@@ -322,7 +322,7 @@ class ReferenceLibrary:
         if inchikey:
             for fid in self.by_inchikey.get(inchikey.split('-')[0], ()):
                 out[fid] = 'inchikey'
-        keys = {normalize_name(n) for n in names if n}
+        keys = {library_match_key(n) for n in names if n}
         for key in keys:
             for fid, kind in self.by_name.get(key, ()):
                 if fid not in out or (out[fid] != 'inchikey' and kind == 'name'):
@@ -392,35 +392,35 @@ def _insert(con: sqlite3.Connection, table: str, rows: list[dict]) -> None:
                     [tuple(r[c] for c in columns) for r in rows])
 
 
-def _attested_sources(rules: Rules, lipids: list[Lipid]) -> list[str | None]:
+def _attested_sources(rules: AssemblyRules, lipids: list[Lipid]) -> list[str | None]:
     """Sources (comma separated) of the attested path of each lipid, None if it is not attested or no attestation is
     available"""
-    from LipidCalculator.structures.attestation import ATTESTED_PATH, Attestation,         AttestedRules, path_of
+    from LipidCalculator.structures.attestation import ATTESTATION_FILE, Attestation,         AttestedRules, assembly_path
     if isinstance(rules, AttestedRules):
         attestation = rules.attestation
-    elif os.path.exists(ATTESTED_PATH):
+    elif os.path.exists(ATTESTATION_FILE):
         attestation = Attestation.load()
     else:
         return [None] * len(lipids)
     if attestation.chain_mode != rules.chain_mode:
         return [None] * len(lipids)
-    plain = Rules(rules.data, rules.chain_mode)
+    plain = AssemblyRules(rules.data, rules.chain_mode)
     out = []
     for lipid in lipids:
-        path = path_of(plain, lipid)
+        path = assembly_path(plain, lipid)
         found = None if isinstance(path, str) else attestation.paths.get(path)
         out.append(', '.join(sorted(found)) if found else None)
     return out
 
 
-def generate_compounds(con: sqlite3.Connection, rules: Rules, n_workers: int, limit: int | None = None,
+def build_compounds(con: sqlite3.Connection, rules: AssemblyRules, n_workers: int, limit: int | None = None,
                        batch_size: int = 2000) -> None:
     """Build all combinations that are not in the database yet and write them"""
     from LipidCalculator.nomenclature.conventions import piece_list
     done = {r[0] for r in con.execute('SELECT name_pieces FROM compounds UNION SELECT pieces FROM failures')}
     jobs = {}
     for cat, lipid in iter_lipids(rules):  # pieces are canonical (Lipid), so equal lipids have the same name
-        if (key := piece_list.name(lipid)) not in done:
+        if (key := piece_list.format(lipid)) not in done:
             jobs.setdefault(key, (cat, lipid))
     jobs = list(jobs.values())
     jobs = jobs[:limit] if limit is not None else jobs
@@ -488,10 +488,10 @@ def _join(values, sep: str = '; ') -> str | None:
 
 def _backbone(core: str, category: str) -> str:
     """Backbone of the core for the inference of LIPID MAPS classes: glycerol (DAG, DEG, AEG), sphingoid base (CER,
-    DHCER, PCER), see vocabulary.BACKBONES, tetraethers, otherwise the core itself"""
+    DHCER, PCER), see vocabulary.CORES_BY_BACKBONE, tetraethers, otherwise the core itself"""
     # return backbone type if core is one of the entries of that backbone or None
     if backbone := next(
-            (b for b, cores in BACKBONES.items() if core in cores), None
+            (b for b, cores in CORES_BY_BACKBONE.items() if core in cores), None
     ):
         return backbone
     return 'tetraethers' if category == 'tetraethers' else core
@@ -509,7 +509,7 @@ TETRAETHER_CLASSES: dict[str, tuple[str, str, str | None]] = {
 @lru_cache(maxsize=None)
 def _head_type(head: str) -> str | None:
     """'phospho' (contains P), 'calditol', 'glycan' (sugar: ring with an O) or None"""
-    smiles = pieces_of(HEAD_GROUPS)[head]
+    smiles = pieces_in_groups(HEAD_GROUPS)[head]
     mol = Chem.MolFromSmiles(smiles)
     if any(a.GetSymbol() == 'P' for a in mol.GetAtoms()):
         return 'phospho'
@@ -619,7 +619,7 @@ def summarize_sources(con: sqlite3.Connection) -> None:
     con.commit()
 
 
-def create_atlas(path_db: str, rules: Rules | None = None, library: str | None = REFERENCE_LIBRARY,
+def build_atlas(path_db: str, rules: AssemblyRules | None = None, library: str | None = REFERENCE_LIBRARY_PATH,
                  lmsd: str | None = LMSD_PATH, n_workers: int | None = None, overwrite: bool = False,
                  limit: int | None = None) -> None:
     """
@@ -637,12 +637,12 @@ def create_atlas(path_db: str, rules: Rules | None = None, library: str | None =
         os.remove(path_db)
     if n_workers is None:
         n_workers = max(1, (os.cpu_count() or 2) - 1)
-    rules = rules or Rules.load()
+    rules = rules or AssemblyRules.load()
     _quiet()
     with sqlite3.connect(path_db) as con:
         con.executescript(SCHEMA)
         _migrate(con)
-        generate_compounds(con, rules, n_workers, limit)
+        build_compounds(con, rules, n_workers, limit)
         if library is not None:
             match_library(con, ReferenceLibrary(library))
         if lmsd is not None:
@@ -666,14 +666,14 @@ def create_atlas(path_db: str, rules: Rules | None = None, library: str | None =
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('path_db', nargs='?', default=r'C:\Users\Yannick Zander\Downloads\temp_maspim\atlas.db')
-    parser.add_argument('--rules', default=RULES_PATH, help='rules of the combinations (see assembly.py)')
+    parser.add_argument('--rules', default=RULES_FILE, help='rules of the combinations (see assembly.py)')
     parser.add_argument('--attested', action='store_true',
                         help='only attested combinations (strict mode, see attestation.py)')
     parser.add_argument('--sources', nargs='+', default=None,
                         help='sources that attest a combination (default: all), e.g. LMSD MSMS-Public')
     parser.add_argument('--relax', nargs='+', default=(), choices=('heads', 'chains', 'modifications'),
                         help='with --attested: these steps from the rules (relaxed mode)')
-    parser.add_argument('--library', default=REFERENCE_LIBRARY, help='reference library (msIO sqlite database)')
+    parser.add_argument('--library', default=REFERENCE_LIBRARY_PATH, help='reference library (msIO sqlite database)')
     parser.add_argument('--no-library', action='store_true', help='skip the lookups in the reference library')
     parser.add_argument('--lmsd', default=LMSD_PATH, help='LIPID MAPS Structure Database (SDF)')
     parser.add_argument('--no-lmsd', action='store_true', help='skip the LIPID MAPS information')
@@ -682,10 +682,10 @@ if __name__ == '__main__':
     parser.add_argument('--limit', type=int, default=None, help='build at most this many compounds (testing)')
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format='%(message)s')
-    rules = Rules.load(args.rules)
+    rules = AssemblyRules.load(args.rules)
     if args.attested:
         from LipidCalculator.structures.attestation import Attestation, AttestedRules
         rules = AttestedRules(rules, Attestation.load(), sources=args.sources, relax=args.relax)
-    create_atlas(args.path_db, rules, library=None if args.no_library else args.library,
+    build_atlas(args.path_db, rules, library=None if args.no_library else args.library,
                  lmsd=None if args.no_lmsd else args.lmsd, n_workers=args.workers,
                  overwrite=args.overwrite, limit=args.limit)

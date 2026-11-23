@@ -7,7 +7,7 @@ it defines: a lipid named in a convention must be parsed back to the same lipid.
 """
 from collections import Counter
 
-from LipidCalculator.structures.pieces import ABBREVIATIONS, IPL_PIECES
+from LipidCalculator.structures.pieces import ABBREVIATIONS, PIECES_BY_GROUP
 from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.nomenclature.conventions import archlips, lipidmaps, trivial
 from LipidCalculator.structures.lipid import Lipid
@@ -22,15 +22,15 @@ def test_pieces_exist():
     """All head groups and cores named in the vocabulary are pieces of pieces.json"""
     pieces = [e.head for e in vocabulary.HEADS] + [e.core for e in vocabulary.CORES] \
         + [h for e in vocabulary.CLASSES for h in e.heads] \
-        + [e.backbone for e in vocabulary.CLASSES if e.backbone not in vocabulary.BACKBONES] \
-        + [c for cores in vocabulary.BACKBONES.values() for c in cores]
+        + [e.backbone for e in vocabulary.CLASSES if e.backbone not in vocabulary.CORES_BY_BACKBONE] \
+        + [c for cores in vocabulary.CORES_BY_BACKBONE.values() for c in cores]
     assert not (missing := sorted(set(pieces) - set(ABBREVIATIONS))), f'not in pieces.json: {missing}'
 
 
 def test_quinones_named():
     """Every quinone of pieces.json has an ArchLips name"""
-    quinones = {e['abbreviation'] for e in IPL_PIECES['quinones']}
-    named = set(vocabulary.archlips_cores('quinone').values())
+    quinones = {e['abbreviation'] for e in PIECES_BY_GROUP['quinones']}
+    named = set(vocabulary.archlips_core_names('quinone').values())
     assert quinones == named, f'without name: {quinones - named}, not a quinone: {named - quinones}'
 
 
@@ -78,14 +78,14 @@ def _class_lipids() -> list[Lipid]:
 
 
 def test_lipidmaps_classes_round_trip():
-    errors = [m for lipid in _class_lipids() if (m := _round_trip(lipid, 'lipidmaps', lipidmaps.name))]
+    errors = [m for lipid in _class_lipids() if (m := _round_trip(lipid, 'lipidmaps', lipidmaps.format))]
     assert not errors, '\n'.join(errors)
 
 
 def test_archlips_round_trip():
     lipids = [Lipid((e.head,), 'GDGT0') for e in vocabulary.HEADS] \
         + [Lipid(core=e.core) for e in vocabulary.CORES]
-    errors = [m for lipid in lipids if (m := _round_trip(lipid, 'archlips', archlips.name))]
+    errors = [m for lipid in lipids if (m := _round_trip(lipid, 'archlips', archlips.format))]
     assert not errors, '\n'.join(errors)
 
 
@@ -103,8 +103,8 @@ def test_trivial_round_trip():
     for name in vocabulary.TRIVIAL:
         lipid = trivial.parse(name)
         first.setdefault(lipid, name)
-        if trivial.name(lipid) != first[lipid]:
-            errors.append(f'{name}: named {trivial.name(lipid)}, expected {first[lipid]}')
+        if trivial.format(lipid) != first[lipid]:
+            errors.append(f'{name}: named {trivial.format(lipid)}, expected {first[lipid]}')
     assert not errors, '\n'.join(errors)
 
 

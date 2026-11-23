@@ -5,18 +5,18 @@ import pandas as pd
 from scipy.optimize import milp, Bounds, LinearConstraint
 from scipy.sparse import csc_matrix
 
-from LipidCalculator import Adduct, CompoundDict
+from LipidCalculator import Adduct, Composition
 from LipidCalculator.chemistry.valences import EL_TO_DBE, VALENCE_ELECTRONS, SENIOR_VALENCES
 from LipidCalculator.formulas.element_bounds import ELEMENTS, get_common_element_bounds, \
     get_min_max_ratios_extended, encode_ratio_constraints
 
-ATOMIC_MASSES: list[float] = [CompoundDict(el).mass for el in ELEMENTS]
+ATOMIC_MASSES: list[float] = [Composition(el).mass for el in ELEMENTS]
 
 logger = logging.getLogger(__name__)
 
 
-def get_ks_solution(
-        M_obs: float,
+def solve_formula_milp(
+        target_mass: float,
         element_masses: list[float],
         element_bounds_lower: list[int],
         element_bounds_upper: list[int],
@@ -41,11 +41,11 @@ def get_ks_solution(
         mass_tolerance = float('inf')
     elif mass_tolerance_Da is not None and mass_tolerance_ppm is not None:
         # take stricter one
-        mass_tolerance = min(mass_tolerance_Da, mass_tolerance_ppm * 1e-6 * M_obs)
+        mass_tolerance = min(mass_tolerance_Da, mass_tolerance_ppm * 1e-6 * target_mass)
     elif mass_tolerance_Da is not None:
         mass_tolerance = mass_tolerance_Da
     elif mass_tolerance_ppm is not None:
-        mass_tolerance = mass_tolerance_ppm * 1e-6 * M_obs
+        mass_tolerance = mass_tolerance_ppm * 1e-6 * target_mass
     else:
         raise RuntimeError('internal error')
 
@@ -69,7 +69,7 @@ def get_ks_solution(
     lower_bounds: list[float | int] = []
     upper_bounds: list[float | int] = []
 
-    # objective: minimize distance between formula mass and M_obs
+    # objective: minimize distance between formula mass and target_mass
     # abs can not be encoded as linear constraint, so need auxiliary variable t
     row = [0] * n_variables
     row[0] = -1
@@ -77,7 +77,7 @@ def get_ks_solution(
         row[1 + idx] = el_mass / mass_tolerance
     rows_in_A.append(row)
     lower_bounds.append(float('-inf'))
-    upper_bounds.append(M_obs / mass_tolerance)
+    upper_bounds.append(target_mass / mass_tolerance)
 
     row = [0] * n_variables
     row[0] = -1
@@ -85,7 +85,7 @@ def get_ks_solution(
         row[1 + idx] = -el_mass / mass_tolerance
     rows_in_A.append(row)
     lower_bounds.append(float('-inf'))
-    upper_bounds.append(-M_obs / mass_tolerance)
+    upper_bounds.append(-target_mass / mass_tolerance)
 
     if dbe_range is not None:
         assert elements is not None
@@ -269,12 +269,12 @@ def get_ks_solution(
     return res
 
 
-def milp_result_to_cd(coeffs: np.ndarray[float], element_names: list[str]):
-    return CompoundDict({el: round(coeff) for el, coeff in zip(element_names, coeffs)})
+def milp_result_to_composition(coeffs: np.ndarray[float], element_names: list[str]):
+    return Composition({el: round(coeff) for el, coeff in zip(element_names, coeffs)})
 
 
-def find_k_top_solutions(
-        M_obs: float,
+def top_k_formulas(
+        target_mass: float,
         element_masses: list[float],
         element_bounds_lower: list[int],
         element_bounds_upper: list[int],
@@ -291,8 +291,8 @@ def find_k_top_solutions(
     sols: list[list[int]] = []
     reses = []
     for sol_idx in range(k):
-        res = get_ks_solution(
-            M_obs,
+        res = solve_formula_milp(
+            target_mass,
             element_masses,
             element_bounds_lower,
             element_bounds_upper,
@@ -318,8 +318,8 @@ def find_k_top_solutions(
     return sols, reses
 
 
-def get_formulas_default_constraints(
-        M_obs: float,
+def formula_table(
+        target_mass: float,
         mass_tolerance_ppm: float = None,
         mass_tolerance_Da: float = None,
         elements: list[str] = None,
@@ -331,17 +331,17 @@ def get_formulas_default_constraints(
     """exclusive_elements: at most one of those elements may be present in a formula"""
     if elements is None:
         elements = ELEMENTS.copy()
-    atomic_masses = [CompoundDict(el).mass for el in elements]
+    atomic_masses = [Composition(el).mass for el in elements]
 
-    lower, upper = get_common_element_bounds(M_obs, elements)
+    lower, upper = get_common_element_bounds(target_mass, elements)
     min_ratios, max_ratios = get_min_max_ratios_extended()
     # only keep ratios for which both elements are in the element list
     min_ratios = {k: v for k, v in min_ratios.items() if set(k) <= set(elements)}
     max_ratios = {k: v for k, v in max_ratios.items() if set(k) <= set(elements)}
     min_ratios, max_ratios = encode_ratio_constraints(min_ratios, max_ratios, elements)
 
-    sols, res = find_k_top_solutions(
-        M_obs,
+    sols, res = top_k_formulas(
+        target_mass,
         atomic_masses,
         lower,
         upper,
@@ -355,8 +355,8 @@ def get_formulas_default_constraints(
         dbe_range=dbe_range,
         **kwargs
     )
-    compounds = [milp_result_to_cd(sol, elements) for sol in sols]
-    errs_ppm = [(cd.mass - M_obs) / cd.mass * 1e6 for cd in compounds]
+    compounds = [milp_result_to_composition(sol, elements) for sol in sols]
+    errs_ppm = [(composition.mass - target_mass) / composition.mass * 1e6 for composition in compounds]
 
     return pd.DataFrame(
         index=range(len(compounds)),
@@ -373,18 +373,18 @@ def get_formulas_default_constraints(
 if __name__ == '__main__':
     err_ppm = .05
 
-    M_obs = CompoundDict('C86H172O6').mass
-    mz = Adduct('[M+H]+').mass_to_mz(M_obs)
-    # M_obs = CompoundDict('C6H12O6').mass
-    # M_obs += err_ppm * M_obs / 1e6
-    # M_obs = Adduct('[M+H]+').mz_to_mass(551.25)
+    target_mass = Composition('C86H172O6').mass
+    mz = Adduct('[M+H]+').mass_to_mz(target_mass)
+    # target_mass = Composition('C6H12O6').mass
+    # target_mass += err_ppm * target_mass / 1e6
+    # target_mass = Adduct('[M+H]+').mz_to_mass(551.25)
 
-    df = get_formulas_default_constraints(
-        M_obs,
+    df = formula_table(
+        target_mass,
         n_formulas_max=20,
         mass_tolerance_ppm=10,
         check_senior=False,
         check_lewis=False
     )
 
-    cd = CompoundDict('C85H166N7O')
+    composition = Composition('C85H166N7O')

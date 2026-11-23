@@ -4,7 +4,7 @@ formulas to MS2 peaks (see precursor_fragments.py).
 
 Compositions are dicts {element: count} of neutral atoms. Ions are described by the composition of their atoms and a
 charge (the electrons are not part of the composition), e.g. [M+H]+ of C2H6O is ({'C': 2, 'H': 7, 'O': 1}, +1); as
-CompoundDict the charge is the '+' / '-' entry (CompoundDict.atoms, .charge, .mass includes the electrons).
+Composition the charge is the '+' / '-' entry (Composition.atoms, .charge, .mass includes the electrons).
 """
 from dataclasses import dataclass, field, replace
 from typing import Self
@@ -12,16 +12,16 @@ from typing import Self
 import numpy as np
 
 from LipidCalculator.chemistry.valences import EL_TO_DBE, SENIOR_VALENCES, VALENCE_ELECTRONS
-from LipidCalculator.formulas.element_bounds import Composition, tolerance_da, DEFAULT_ELEMENTS, \
+from LipidCalculator.formulas.element_bounds import Counts, tolerance_da, DEFAULT_ELEMENTS, \
     golden_rules_ratios, \
-    golden_rules_element_maxima, get_biggest_possible_bounds, encode_ratio_constraints
+    golden_rules_element_maxima, max_counts_for_mass, encode_ratio_constraints
 from LipidCalculator.formulas.enumeration import LinearRule, linear_rules_mask
 from LipidCalculator.isotopes.score import DEFAULT_ALPHA_PPM, DEFAULT_BETA_PERCENT, DEFAULT_INTENSITY_OFFSET
 from LipidCalculator.chemistry.isotope_data import isotope_mass
 
 
 def dbe_rule(elements: list[str], low: float | None = None, high: float | None = None) -> LinearRule:
-    """low <= DBE <= high as linear rule, DBE = 1 + sum(EL_TO_DBE[el] * n_el) (as CompoundDict.DBE)"""
+    """low <= DBE <= high as linear rule, DBE = 1 + sum(EL_TO_DBE[el] * n_el) (as Composition.DBE)"""
     return ({el: EL_TO_DBE[el] for el in elements},
             None if low is None else low - 1, None if high is None else high - 1)
 
@@ -90,7 +90,7 @@ class FormulaConstraints:
 
     def bounds(self, mass: float) -> tuple[list[int], list[int]]:
         """Lower and upper element counts (in the order of element_list) of a neutral molecule of the mass"""
-        _, max_counts_by_mass = get_biggest_possible_bounds(mass, [isotope_mass(el) for el in self.elements])
+        _, max_counts_by_mass = max_counts_for_mass(mass, [isotope_mass(el) for el in self.elements])
         lower = [int(low) for low, _ in self.elements.values()]
         upper = [max_by_mass if high is None else min(int(high), max_by_mass)
                  for (_, high), max_by_mass in zip(self.elements.values(), max_counts_by_mass)]
@@ -128,7 +128,7 @@ class FormulaConstraints:
         """
         Which compositions of neutral molecules (rows of counts, columns in the order of elements) fulfil the ratios,
         the DBE (whole number in dbe_range), Lewis and Senior rules and the exclusivity (all rules are evaluated,
-        regardless of the switches lewis / senior). The rules are those of milp.py and CompoundDict (DBE,
+        regardless of the switches lewis / senior). The rules are those of milp.py and Composition (DBE,
         is_lewis, is_senior), in a form for many compositions at once.
         """
         counts = np.atleast_2d(counts)
@@ -169,7 +169,7 @@ class FormulaConstraints:
             mask &= masks['senior']
         return mask
 
-    def check(self, composition: Composition) -> dict[str, bool]:
+    def check(self, composition: Counts) -> dict[str, bool]:
         """Which constraints a neutral composition fulfils (for displaying candidates)"""
         all_counts = {el: composition.get(el, 0) for el in set(composition) | set(self.elements)}
         only_allowed_elements = all(el in self.elements for el, count in all_counts.items() if count)

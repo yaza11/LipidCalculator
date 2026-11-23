@@ -4,7 +4,7 @@ Adducts (ion types) like [M+H]+, [M-H2O+H]+, [2M+Na]+ or [M+2H]2+, see Adduct fo
 import re
 from typing import Iterable, Self
 
-from LipidCalculator.chemistry.composition import CompoundDict, hill_formula
+from LipidCalculator.chemistry.composition import Composition, hill_formula
 from LipidCalculator.chemistry.constants import m_e
 
 
@@ -34,7 +34,7 @@ _ADDUCT_MOLECULE = re.compile(r'(\d*)M(?:\[(\d+)\])?')  # e.g., 2M[3]+H --> 2, 3
 _ADDUCT_TERM = re.compile(r'([+-])(\d*)([^+-]+)')  # sign, multiplier and characters until hte next sign
 
 
-def _parse_adduct_composition(ipt: str) -> tuple[int, int, CompoundDict]:
+def _parse_adduct_composition(ipt: str) -> tuple[int, int, Composition]:
     """
     Multiplicity, isotope index and composition change of the part in square brackets, e.g.
     'M+H' --> (1, 0, H), '2M+Na' --> (2, 0, Na), 'M[1]+Na' --> (1, 1, Na), 'M-H2O+H' --> (1, 0, -H2O + H).
@@ -52,19 +52,19 @@ def _parse_adduct_composition(ipt: str) -> tuple[int, int, CompoundDict]:
     terms = list(_ADDUCT_TERM.finditer(rest))
     if ''.join(t[0] for t in terms) != rest:
         raise ValueError(f'cannot parse {rest!r} of adduct {ipt!r}, use e.g. M+H, M-H2O+H, M+2H')
-    composition = CompoundDict()
+    composition = Composition()
     for term in terms:
         sign, n, formula = term.groups()
         if formula == 'e':
             continue
-        composition += CompoundDict(formula) * ((1 if sign == '+' else -1) * int(n or 1))
+        composition += Composition(formula) * ((1 if sign == '+' else -1) * int(n or 1))
     return multiplicity, isotope, composition
 
 
 class Adduct:
     charge: int = None
     multiplicity: int = None
-    composition: CompoundDict = None
+    composition: Composition = None
     isotope: int = 0
 
     def __init__(self, adduct: str = None):
@@ -113,12 +113,12 @@ class Adduct:
             self.isotope += composition.composition['S[34]'] * 2
 
         # charge is part of composition so that we get correct mass
-        self.composition: CompoundDict = composition + CompoundDict({"+": self.charge})
+        self.composition: Composition = composition + Composition({"+": self.charge})
         if (self.isotope > 0) and ('C[13]' not in composition.composition) and ('S[34]' not in composition.composition):
-            self.composition += (CompoundDict('C[13]') - CompoundDict('C[12]')) * self.isotope
+            self.composition += (Composition('C[13]') - Composition('C[12]')) * self.isotope
 
     @classmethod
-    def from_props(cls, multiplicity: int, charge: int, composition: CompoundDict, adduct: str | None = None):
+    def from_props(cls, multiplicity: int, charge: int, composition: Composition, adduct: str | None = None):
         new = cls(None)
         new.multiplicity = multiplicity
         new.charge = charge
@@ -136,12 +136,12 @@ class Adduct:
     def __repr__(self) -> str:
         eta: str = str(self.multiplicity) if self.multiplicity > 1 else ''
         i = f'[{self.isotope}]' if self.isotope > 0 else ''
-        comp: CompoundDict = self.composition.copy()
+        comp: Composition = self.composition.copy()
         if '-' in comp.composition:
             comp.composition.pop('-')
         elif '+' in comp.composition:
             comp.composition.pop('+')
-        comp += -(CompoundDict('C[13]') - CompoundDict('C[12]')) * self.isotope
+        comp += -(Composition('C[13]') - Composition('C[12]')) * self.isotope
         s_comp = '+' if comp.mass > 0 else '-'
         if s_comp == '-':
             comp *= -1
@@ -168,12 +168,12 @@ class Adduct:
     def from_charge(cls, charge: int) -> Self:
         """Ion of the unchanged atoms, only electrons removed or added ([M]+, [M]2+, [M]-), e.g. for fragment ions whose
         composition is the composition of the ion"""
-        return cls.from_props(1, charge, CompoundDict({'+': charge}))
+        return cls.from_props(1, charge, Composition({'+': charge}))
 
-    def ion_composition(self, molecule) -> CompoundDict:
+    def ion_composition(self, molecule) -> Composition:
         """Composition of the ion including the charge, e.g. C2H6O and [M+H]+ --> C2H7O+. molecule: formula or
-        expression, CompoundDict, rdkit molecule, Lipid or anything else CompoundDict.from_any accepts"""
-        molecule = CompoundDict.from_any(molecule)
+        expression, Composition, rdkit molecule, Lipid or anything else Composition.from_any accepts"""
+        molecule = Composition.from_any(molecule)
         ion = molecule * self.multiplicity + self.composition
         if any(count < 0 for el, count in ion.composition.items() if el not in ('+', '-')):
             adduct_name = getattr(self, "adduct", None) or self
@@ -182,14 +182,14 @@ class Adduct:
 
     def mz(self, molecule) -> float:
         """m/z of the ion of a molecule (anything ion_composition accepts)"""
-        return self.mass_to_mz(CompoundDict.from_any(molecule).mass)
+        return self.mass_to_mz(Composition.from_any(molecule).mass)
 
 
 def ion_table(molecules, adducts: Iterable[str | Adduct] = ('[M+H]+', '[M+NH4]+', '[M+Na]+')):
     """
     Table (pandas DataFrame) with the ions of molecules: columns name, adduct, formula (of the ion, with charge) and
     mz. molecules: one molecule or a list or dict (name --> molecule) of them, each anything Adduct.ion_composition
-    accepts (formula, expression like '{PC 34:1}', CompoundDict, Lipid, rdkit molecule). Ions that cannot be formed
+    accepts (formula, expression like '{PC 34:1}', Composition, Lipid, rdkit molecule). Ions that cannot be formed
     (e.g. [M-H2O+H]+ of a molecule without O) are skipped.
     """
     import pandas as pd
@@ -203,14 +203,14 @@ def ion_table(molecules, adducts: Iterable[str | Adduct] = ('[M+H]+', '[M+NH4]+'
     adducts = [a if isinstance(a, Adduct) else Adduct(a) for a in adducts]
     rows = []
     for name, molecule in items:
-        cd = CompoundDict.from_any(molecule)
+        composition = Composition.from_any(molecule)
         for adduct in adducts:
             try:
-                ion = adduct.ion_composition(cd)
+                ion = adduct.ion_composition(composition)
             except ValueError:
                 continue
             rows.append(dict(name=name, adduct=getattr(adduct, 'adduct', None) or repr(adduct),
-                             formula=hill_formula(ion, with_charge=True), mz=adduct.mass_to_mz(cd.mass)))
+                             formula=hill_formula(ion, with_charge=True), mz=adduct.mass_to_mz(composition.mass)))
     return pd.DataFrame(rows, columns=['name', 'adduct', 'formula', 'mz'])
 
 

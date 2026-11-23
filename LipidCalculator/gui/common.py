@@ -10,7 +10,7 @@ from typing import Callable, Any, Iterable
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
-from LipidCalculator import Adduct, CompoundDict
+from LipidCalculator import Adduct, Composition
 from LipidCalculator.chemistry.composition import hill_formula  # noqa: F401 (used by the GUI modules)
 
 logger = logging.getLogger(__name__)
@@ -41,22 +41,22 @@ def parse_adduct(adduct: str) -> Adduct | None:
     return Adduct(adduct)
 
 
-def parse_formula(formula: str) -> CompoundDict:
+def parse_formula(formula: str) -> Composition:
     formula = formula.strip().replace(' ', '')
     if formula == '':
         raise ValueError('please provide a formula')
-    cd = CompoundDict(formula)
-    if any(v < 0 for v in cd.composition.values()):
+    composition = Composition(formula)
+    if any(v < 0 for v in composition.composition.values()):
         raise ValueError(f'formula {formula} contains negative element counts')
-    return cd
+    return composition
 
 
-def ion_composition(formula: str | CompoundDict, adduct: Adduct | None) -> CompoundDict:
+def ion_composition(formula: str | Composition, adduct: Adduct | None) -> Composition:
     """Composition of the ion (charge removed), e.g. C2H6O + [M+H]+ --> C2H7O"""
-    cd = CompoundDict(formula) if isinstance(formula, str) else formula.copy()
+    composition = Composition(formula) if isinstance(formula, str) else formula.copy()
     if adduct is None:
-        return cd
-    return CompoundDict(adduct.ion_composition(cd).atoms)
+        return composition
+    return Composition(adduct.ion_composition(composition).atoms)
 
 
 def run_in_thread(

@@ -1,5 +1,5 @@
 """
-Build all lipids of a lipid library database (e.g. library_arch_mp1_msdial_jul.sqlite) with ipl_automatic_bonds and
+Build all lipids of a lipid library database (e.g. library_arch_mp1_msdial_jul.sqlite) with build_lipid and
 compare them with the database on the sum formula and the structure (canonical SMILES without stereochemistry).
 
 The names of the database (archaeal library, MS-DIAL library and names generated with LipidCalculator) are mapped to
@@ -28,26 +28,26 @@ import pandas as pd
 from rdkit import Chem, RDLogger
 from rdkit.Chem import rdMolDescriptors
 
-from LipidCalculator import CompoundDict
-from LipidCalculator.structures.build import ipl_automatic_bonds
-from LipidCalculator.databases.atlas import GENERATED_NAME, library_lipid  # noqa: F401
+from LipidCalculator import Composition
+from LipidCalculator.structures.build import build_lipid
+from LipidCalculator.databases.atlas import LIPIDCALCULATOR_NAME_RE, parse_library_name  # noqa: F401
 from LipidCalculator.structures.lipid import NotSupported
 
 DB_ENV_VARIABLE: str = 'LIPIDCALCULATOR_TEST_DB'
 PYTEST_SAMPLE_SIZE: int = 2000
 
-# ---------- mapping of database names to building blocks (atlas.library_lipid) ----------
+# ---------- mapping of database names to building blocks (atlas.parse_library_name) ----------
 def recipe(name: str) -> tuple[list[str], dict, str]:
-    """Names and keyword arguments for ipl_automatic_bonds and the family of a database name (see library_lipid)"""
-    lipid = library_lipid(name)
-    return lipid.pieces(), lipid.build_kwargs(), lipid.family
+    """Names and keyword arguments for build_lipid and what it was parsed as (see parse_library_name)"""
+    lipid = parse_library_name(name)
+    return lipid.pieces(), lipid.build_kwargs(), lipid.parsed_as
 
 
 # ---------- comparison ----------
 def normalized_formula(formula: str) -> str | None:
     """Formula independent of the order of elements and of charges, None if it cannot be parsed"""
     try:
-        composition = CompoundDict(re.sub(r'\d*[+-]$', '', formula.strip())).composition
+        composition = Composition(re.sub(r'\d*[+-]$', '', formula.strip())).composition
     except Exception:
         return None
     return ''.join(f'{el}{n}' for el, n in sorted(composition.items()) if el not in ('+', '-') and n != 0)
@@ -67,7 +67,7 @@ def check_entry(entry: tuple[str, str, str | None]) -> dict:
     if f_db is None:
         return row | dict(status='invalid database formula')
     try:
-        names, kwargs, row['family'] = recipe(name)
+        names, kwargs, row['parsed_as'] = recipe(name)
     except NotSupported as e:
         return row | dict(status=f'not supported: {e}')
     except Exception as e:
@@ -75,7 +75,7 @@ def check_entry(entry: tuple[str, str, str | None]) -> dict:
     row['pieces'] = ' '.join(names)
     row['options'] = str(kwargs) if kwargs else ''
     try:
-        mol = ipl_automatic_bonds(names, **kwargs)
+        mol = build_lipid(names, **kwargs)
     except Exception as e:
         return row | dict(status='build error', error=f'{type(e).__name__}: {e}'[:200])
     row['formula_lib'] = re.sub(r'[+-]\d*$', '', rdMolDescriptors.CalcMolFormula(mol))
@@ -131,13 +131,13 @@ def summarize(results: pd.DataFrame) -> str:
     lines = ['status:', results.status.value_counts().head(15).to_string(), '']
     built = results[results.status.isin(['match', 'formula mismatch'])]
     if len(built):
-        table = built.groupby('family').agg(
+        table = built.groupby('parsed_as').agg(
             built=('status', 'size'),
             formula_match=('status', lambda s: (s == 'match').sum()),
             with_db_smiles=('same_structure', lambda s: s.notna().sum()),
             same_structure=('same_structure', lambda s: (s == True).sum()),  # noqa: E712
         )
-        lines += ['per family:', table.to_string(), '']
+        lines += ['per parsed_as:', table.to_string(), '']
     for status in ('formula mismatch', 'build error'):
         failed = results[results.status == status]
         if len(failed):

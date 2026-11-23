@@ -11,7 +11,7 @@ Conventions (see the modules for their rules):
 - lipidmaps: LIPID MAPS shorthand and MS-DIAL names, e.g. PC 16:0_18:1, PC 34:1, Cer 18:1;O2/16:0 (lipidmaps.py),
   other dialects (SwissLipids, HMDB, older LIPID MAPS names like PC(16:0/18:1(9Z))) through Goslin (conventions/goslin.py)
 - blocks: building blocks joined to a name, e.g. PC-DAG 16:0/18:1, 2G-(PG-)GDGT0, PE-AR(20:0_25:1) (conventions/lipidcalculator.py)
-- pieces: building blocks separated by spaces, as for ipl_automatic_bonds, e.g. PE DAG C16:0 C18:1 (conventions/piece_list.py)
+- pieces: building blocks separated by spaces, as for build_lipid, e.g. PE DAG C16:0 C18:1 (conventions/piece_list.py)
 """
 from typing import Callable
 
@@ -20,11 +20,11 @@ from LipidCalculator.structures.lipid import Lipid, NotSupported
 
 # convention -> (parse, format), MS-DIAL uses LIPID MAPS shorthand
 CONVENTIONS: dict[str, tuple[Callable[[str], Lipid], Callable[[Lipid], str | None]]] = {
-    'trivial': (trivial.parse, trivial.name),
-    'archlips': (archlips.parse, archlips.name),
-    'lipidmaps': (lipidmaps.parse, lipidmaps.name),
-    'blocks': (lipidcalculator.parse, lipidcalculator.name),
-    'pieces': (piece_list.parse, piece_list.name),
+    'trivial': (trivial.parse, trivial.format),
+    'archlips': (archlips.parse, archlips.format),
+    'lipidmaps': (lipidmaps.parse, lipidmaps.format),
+    'blocks': (lipidcalculator.parse, lipidcalculator.format),
+    'pieces': (piece_list.parse, piece_list.format),
 }
 # conventions tried for the standard name, in this order
 STANDARD_ORDER: list[str] = ['archlips', 'lipidmaps', 'trivial', 'blocks']
@@ -72,13 +72,13 @@ def _check_goslin_formula(name: str, normalized: str, lipid: Lipid) -> None:
         formula = lipid.formula
     except Exception as e:
         raise NotSupported(f'{name} ({normalized}) cannot be built: {e}') from None
-    from LipidCalculator.chemistry.composition import CompoundDict
-    if CompoundDict(neutral(formula)).composition != CompoundDict(neutral(expected)).composition \
+    from LipidCalculator.chemistry.composition import Composition
+    if Composition(neutral(formula)).composition != Composition(neutral(expected)).composition \
             and lipid.composition.charge == 0:
         raise NotSupported(f'{name} is read as {normalized} ({formula}), but its formula is {expected}')
 
 
-def lipid_name(lipid: Lipid, convention: str = 'standard') -> str | None:
+def format_name(lipid: Lipid, convention: str = 'standard') -> str | None:
     """Name in a convention ('standard', 'archlips', 'lipidmaps', 'trivial', 'blocks', 'pieces'), None if the
     convention does not cover the lipid"""
     if convention == 'standard':

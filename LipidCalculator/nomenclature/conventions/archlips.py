@@ -16,7 +16,7 @@ from functools import lru_cache
 from LipidCalculator.structures.isoprenoid.archlips_cores import (
     CORE_NAME, UNSATURATION, TETRAETHER_FAMILIES, archlips_cores, is_archlips_core
 )
-from LipidCalculator.structures.isoprenoid.cores import is_block_core, parse_block_core
+from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, parse_isoprenoid_spec_chains
 from LipidCalculator.structures.pieces import (
     ABBREVIATIONS, ABBREVIATION_TO_GROUP, CORE_GROUPS
 )
@@ -25,14 +25,14 @@ from LipidCalculator.structures.lipid import Lipid, NotSupported
 
 # lookup tables of the names (see vocabulary.HEADS and vocabulary.CORES)
 # ArchLips head group (all spellings) -> LipidCalculator abbreviation (for the ones that differ)
-HEAD_MAP: dict[str, str] = vocabulary.archlips_heads()
+HEAD_BY_ARCHLIPS_NAME: dict[str, str] = vocabulary.archlips_heads()
 # LipidCalculator abbreviation -> ArchLips head group (for the ones that differ)
-HEAD_MAP_REVERSE: dict[str, str] = vocabulary.archlips_head_names()
+ARCHLIPS_NAME_BY_HEAD: dict[str, str] = vocabulary.archlips_head_names()
 # cardiolipin analogues and other dimeric archaeols: ArchLips name -> abbreviation
-DIMERS: dict[str, str] = vocabulary.archlips_cores('dimer')
+DIMERS: dict[str, str] = vocabulary.archlips_core_names('dimer')
 # quinones: ArchLips name -> abbreviation
-QUINONES: dict[str, str] = vocabulary.archlips_cores('quinone')
-QUINONE_NAMES: dict[str, str] = {core: name for name, core in QUINONES.items()}
+QUINONES: dict[str, str] = vocabulary.archlips_core_names('quinone')
+QUINONE_NAMES: dict[str, str] = {core: format for format, core in QUINONES.items()}
 UNSATURATION_PREFIX: dict[int, str] = {v: k for k, v in UNSATURATION.items()}
 TETRAETHER: str = (r'(?:(?:' + '|'.join(UNSATURATION) + r')-uns-)?(?:Homo-\d?Me-)?(?:\d?OH-)?'
                                                         r'(?:' + '|'.join(TETRAETHER_FAMILIES) + r')(?:-|$)')
@@ -60,13 +60,13 @@ def _modification_prefix(n_double_bonds: int, n_methyls: int, n_hydroxy: int) ->
 
 
 def head_abbreviation(head: str) -> str:
-    head = HEAD_MAP.get(head, head)
+    head = HEAD_BY_ARCHLIPS_NAME.get(head, head)
     if head not in ABBREVIATIONS:
         raise NotSupported(f'head {head} missing')
     return head
 
 
-def heads_of(head: str) -> list[str]:
+def parse_heads(head: str) -> list[str]:
     """'' --> [], 'Gly' --> ['1G'], '2Gly-(PG-)' --> ['2G', 'PG'] (second head group in parentheses)"""
     if not head:
         return []
@@ -75,14 +75,14 @@ def heads_of(head: str) -> list[str]:
     return [head_abbreviation(head)]
 
 
-def tetraether_core(name: str) -> dict:
+def parse_tetraether_core(name: str) -> dict:
     """Core piece and modifications (keyword arguments of Lipid) for a tetraether name: the ArchLips structure if the
     library has it (exact isomer), otherwise the unmodified core with double bonds, methyl and hydroxyl groups added
     by rules (see isoprenoid.cores.add_core_modifications), its isomer label is kept, e.g.
     Di-uns-GDGT-2a --> dict(core='GDGT-2a', core_double_bonds=2), OH-GDGT-9 --> NotSupported,
     GDGT-Cren' --> dict(core="GDGT5'") (antiparallel regioisomer of crenarchaeol, not in ArchLips)"""
     if name.endswith("'"):
-        kwargs = tetraether_core(name[:-1])
+        kwargs = parse_tetraether_core(name[:-1])
         if kwargs['core'] not in ('GDGT-Cren', 'GDGT5') or kwargs.get('isomer'):
             raise NotSupported(f"{name}: only crenarchaeol has a parallel isomer (GDGT-Cren')")
         return kwargs | dict(core="GDGT5'")
@@ -113,19 +113,19 @@ def parse(name: str) -> Lipid:
     name = re.sub(r'\[M\+\d\]$', '', name.strip())
     if m := re.fullmatch(r'(?P<head>.*?)-?Archaeol\s*\((?P<chains>.*)\)', name):
         # modifications (OH, Me) are added to AR at the positions of the database
-        return Lipid(tuple(heads_of(m['head'])), 'AR', core_chains=m['chains'], family='archaeol')
+        return Lipid(tuple(parse_heads(m['head'])), 'AR', core_chains=m['chains'], parsed_as='archaeol')
     if m := re.fullmatch(r'(?P<head>.*?)-?(?P<cls>' + '|'.join(map(re.escape, DIMERS)) + r')\((?P<chains>.*)\)', name):
-        return Lipid(tuple(heads_of(m['head'])), DIMERS[m['cls']], core_chains=m['chains'],
-                     family='dimeric archaeol')
+        return Lipid(tuple(parse_heads(m['head'])), DIMERS[m['cls']], core_chains=m['chains'],
+                     parsed_as='dimeric archaeol')
     if m := re.fullmatch(r'(?P<cls>' + '|'.join(QUINONES) + r')\((?P<chains>\d+:\d+(?:\(OH\))?)\)', name):
-        return Lipid(core=QUINONES[m['cls']], core_chains=m['chains'], family='quinone')
+        return Lipid(core=QUINONES[m['cls']], core_chains=m['chains'], parsed_as='quinone')
     if m := TETRAETHER_NAME.match(name):
-        heads = heads_of(m['head'])
+        heads = parse_heads(m['head'])
         # isomers that are not in the core table (e.g. position of the head group in GDDs) keep their label
-        return Lipid(tuple(heads), **tetraether_core(m['core']),
-                     family='tetraether two heads' if len(heads) == 2 else 'tetraether')
+        return Lipid(tuple(heads), **parse_tetraether_core(m['core']),
+                     parsed_as='tetraether two heads' if len(heads) == 2 else 'tetraether')
     if ABBREVIATION_TO_GROUP.get(name) in CORE_GROUPS:
-        return Lipid(core=name, family='carotenoid / other')
+        return Lipid(core=name, parsed_as='carotenoid / other')
     raise NotSupported(f'{name} is not an ArchLips name')
 
 
@@ -159,8 +159,8 @@ def _species_tetraether_name(lipid: Lipid) -> str | None:
         n_double_bonds += UNSATURATION[m['uns']] if m['uns'] else 0
         n_methyls, n_hydroxy = n_methyls + _count(m['homo']), n_hydroxy + _count(m['oh'])
         family, rings = m['family'], m['rings']
-    elif is_block_core(core):
-        family, chains = parse_block_core(core)
+    elif is_isoprenoid_spec(core):
+        family, chains = parse_isoprenoid_spec_chains(core)
         if family not in TETRAETHER_FAMILIES:
             return None
         n_cp, n_ch = sum(c.total_cyclopentanes for c in chains), sum(c.total_cyclohexanes for c in chains)
@@ -183,7 +183,7 @@ def _species_tetraether_name(lipid: Lipid) -> str | None:
     return f'{_modification_prefix(n_double_bonds, n_methyls, n_hydroxy)}{family}-{rings}'
 
 
-def tetraether_name(lipid: Lipid) -> str | None:
+def format_tetraether_core(lipid: Lipid) -> str | None:
     """ArchLips name of the core, with isomer suffix if the structure is in the ArchLips library"""
     if lipid.isomer and (species := _species_tetraether_name(lipid)) is not None:
         # ArchLips writes crenarchaeol isomers in lower case (GDD-crena)
@@ -207,8 +207,8 @@ def _archaeol_chains(lipid: Lipid) -> str | None:
     """Isoprenoid chains of archaeols in ArchLips notation, e.g. 20:0(OH)_25:0"""
     if lipid.core == 'AR':
         tokens = (lipid.core_chains or ARCHAEOL_CHAINS).split('_')
-    elif is_block_core(lipid.core):
-        core_type, chains = parse_block_core(lipid.core)
+    elif is_isoprenoid_spec(lipid.core):
+        core_type, chains = parse_isoprenoid_spec_chains(lipid.core)
         if core_type != 'AR' or any(c.total_cyclopentanes or c.total_cyclohexanes or c.total_hydroxy > 1 or c.methyls
                                     for c in chains):
             return None
@@ -229,13 +229,13 @@ def _archaeol_chains(lipid: Lipid) -> str | None:
 
 
 def format_heads(heads: tuple[str, ...]) -> str:
-    names = [HEAD_MAP_REVERSE.get(h, h) for h in heads]
+    names = [ARCHLIPS_NAME_BY_HEAD.get(h, h) for h in heads]
     if len(names) == 2:
         return f'{names[0]}-({names[1]}-)'
     return f'{names[0]}-' if names else ''
 
 
-def name(lipid: Lipid) -> str | None:
+def format(lipid: Lipid) -> str | None:
     """ArchLips name, None for lipids that are not covered by ArchLips (bacterial/eukaryotic lipids, cores from
     isoprene units that ArchLips does not name, ...)"""
     if lipid.chains:
@@ -251,9 +251,9 @@ def name(lipid: Lipid) -> str | None:
         if lipid.heads:
             return None
         return f'{quinone}({lipid.core_chains or _default_isoprenoid_chains(lipid.core)})'
-    if (is_archlips_core(lipid.core) or is_block_core(lipid.core) and parse_block_core(lipid.core)[0]
+    if (is_archlips_core(lipid.core) or is_isoprenoid_spec(lipid.core) and parse_isoprenoid_spec_chains(lipid.core)[0]
             in TETRAETHER_FAMILIES or TETRAETHER_PIECE.fullmatch(lipid.core)):
-        core = tetraether_name(lipid)
+        core = format_tetraether_core(lipid)
         return None if core is None else f'{heads}{core}'
     if ABBREVIATION_TO_GROUP.get(lipid.core) == 'carotenoids' and not lipid.heads:
         return lipid.core

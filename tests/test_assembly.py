@@ -8,16 +8,16 @@ the order of the steps, chain rules and the per-site chain mode.
 import itertools
 from functools import lru_cache
 
-from LipidCalculator.structures.assembly import END, Assembly, Rules, cores
+from LipidCalculator.structures.assembly import END, Assembly, AssemblyRules, core_infos
 from LipidCalculator.structures.lipid import Lipid
 
 
 @lru_cache(maxsize=None)
-def _rules(chain_mode: str | None = None) -> Rules:
-    return Rules.load(chain_mode=chain_mode)
+def _rules(chain_mode: str | None = None) -> AssemblyRules:
+    return AssemblyRules.load(chain_mode=chain_mode)
 
 
-def _assembly(rules: Rules, *values) -> Assembly:
+def _assembly(rules: AssemblyRules, *values) -> Assembly:
     a = Assembly()
     for value in values:
         a = rules.add(a, rules.options(a), value)
@@ -78,9 +78,9 @@ def test_order_of_steps():
 
 
 def test_isoprenoid_cores_by_type():
-    assert 'GDGT' in cores() and 'GDGT0' not in cores()
-    assert cores()['GDGT'].presets[:3] == ('GDGT0', 'GDGT1', 'GDGT2')
-    assert cores()['AR'].single_chains and not cores()['GDGT'].single_chains
+    assert 'GDGT' in core_infos() and 'GDGT0' not in core_infos()
+    assert core_infos()['GDGT'].presets[:3] == ('GDGT0', 'GDGT1', 'GDGT2')
+    assert core_infos()['AR'].single_chains and not core_infos()['GDGT'].single_chains
 
 
 def test_tetraether_families():

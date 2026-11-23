@@ -10,7 +10,7 @@ import pandas as pd
 
 from dataclasses import dataclass
 
-from LipidCalculator.structures.isoprenoid.cores import block_core_smiles, \
+from LipidCalculator.structures.isoprenoid.cores import isoprenoid_spec_smiles, \
     parse_isoprenoid_chains, attach_isoprenoid_chains
 from LipidCalculator.structures.backbones import CoreVariant
 
@@ -40,7 +40,7 @@ HEAD_GROUPS: tuple[str, ...] = ('head groups', 'functional groups')
 CORE_GROUPS: tuple[str, ...] = ('core lipids', 'quinones', 'carotenoids')
 
 
-def implicit_chain(mol, placeholder_idx: int) -> tuple[int, int]:
+def chain_in_piece(mol, placeholder_idx: int) -> tuple[int, int]:
     """
     Carbon atoms and C=C double bonds of a chain that are contained in the piece: all carbons connected to the chain
     placeholder through C-C bonds, e.g. the carbonyl carbon of an acyl chain (1, 0) or C1-C5 of sphingosine (5, 1).
@@ -66,12 +66,12 @@ def implicit_chain(mol, placeholder_idx: int) -> tuple[int, int]:
     return len(carbons), n_double_bonds
 
 
-def chain_targets(smiles: str) -> list[tuple[int, int]]:
-    """implicit_chain (carbons, double bonds) of each chain placeholder of the piece, in SMILES order"""
+def chain_placeholders(smiles: str) -> list[tuple[int, int]]:
+    """chain_in_piece (carbons, double bonds) of each chain placeholder of the piece, in SMILES order"""
     from rdkit import Chem
 
     mol = Chem.MolFromSmiles(smiles)
-    return [implicit_chain(mol, a.GetIdx()) for a in mol.GetAtoms() if a.GetSymbol() in CHAIN_PLACEHOLDERS]
+    return [chain_in_piece(mol, a.GetIdx()) for a in mol.GetAtoms() if a.GetSymbol() in CHAIN_PLACEHOLDERS]
 
 
 def n_head_attachments(smiles: str) -> int:
@@ -81,16 +81,16 @@ def n_head_attachments(smiles: str) -> int:
     return sum(a.GetSymbol() == HEAD_PLACEHOLDER for a in Chem.MolFromSmiles(smiles).GetAtoms())
 
 
-path_file_blocks = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'pieces.json')
-with open(path_file_blocks, 'r', encoding='utf-8') as f:
-    IPL_PIECES: dict[str, str | list] = json.load(f)
+PIECES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'pieces.json')
+with open(PIECES_PATH, 'r', encoding='utf-8') as f:
+    PIECES_BY_GROUP: dict[str, str | list] = json.load(f)
 
 ABBREVIATIONS: list[str] = []
 GROUPS: list[str] = []
 # cores given as variants of a backbone (see backbones.py), their SMILES is built from it
 CORE_VARIANTS: dict[str, CoreVariant] = {}
 # cores built from isoprene units: abbreviation -> spec of isoprenoid/cores.py
-BLOCK_SPECS: dict[str, str] = {}
+ISOPRENOID_SPECS: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
@@ -116,7 +116,7 @@ class IsoprenoidTemplate:
 # pieces with isoprenoid chains: abbreviation -> template
 ISOPRENOID_TEMPLATES: dict[str, IsoprenoidTemplate] = {}
 _entries = []
-for name_type, members in IPL_PIECES.items():
+for name_type, members in PIECES_BY_GROUP.items():
     if name_type == 'group':
         continue
     for struct in members:
@@ -125,8 +125,8 @@ for name_type, members in IPL_PIECES.items():
             struct['SMILES'] = CORE_VARIANTS[struct['abbreviation']].smiles()
         elif 'block' in struct:
             # isoprenoid core built from isoprene units (isoprenoid/cores.py)
-            BLOCK_SPECS[struct['abbreviation']] = struct['block']
-            struct['SMILES'] = block_core_smiles(struct['block'])
+            ISOPRENOID_SPECS[struct['abbreviation']] = struct['block']
+            struct['SMILES'] = isoprenoid_spec_smiles(struct['block'])
         elif 'template' in struct:
             # piece with isoprenoid chains built from isoprene units
             ISOPRENOID_TEMPLATES[struct['abbreviation']] = IsoprenoidTemplate(
@@ -136,13 +136,13 @@ for name_type, members in IPL_PIECES.items():
         ABBREVIATIONS.append(struct['abbreviation'])
         GROUPS.append(name_type)
         _entries.append(struct | dict(group=name_type))
-DATA_FRAME_IPL_PIECES = pd.DataFrame(_entries)
+PIECES_TABLE = pd.DataFrame(_entries)
 
 ABBREVIATION_TO_GROUP: dict[str, str] = dict(zip(ABBREVIATIONS, GROUPS))
 
 
 def _implicit_chains() -> dict[tuple[str, str], tuple[int, int]]:
-    """implicit_chain for every chain placeholder of every piece, keyed by (abbreviation, placeholder symbol)"""
+    """chain_in_piece for every chain placeholder of every piece, keyed by (abbreviation, placeholder symbol)"""
     from rdkit import Chem, RDLogger
     RDLogger.DisableLog('rdApp.*')
 
@@ -153,12 +153,12 @@ def _implicit_chains() -> dict[tuple[str, str], tuple[int, int]]:
         mol = Chem.MolFromSmiles(entry['SMILES'])
         for atom in mol.GetAtoms():
             if atom.GetSymbol() in CHAIN_PLACEHOLDERS:
-                out[(entry['abbreviation'], atom.GetSymbol())] = implicit_chain(mol, atom.GetIdx())
+                out[(entry['abbreviation'], atom.GetSymbol())] = chain_in_piece(mol, atom.GetIdx())
     return out
 
 
 # carbons of chains contained in the pieces for the chain placeholders, e.g. ('CER', 'Rb'): (5, 1)
-CORE_IMPLICIT_CHAIN: dict[tuple[str, str], tuple[int, int]] = _implicit_chains()
+CHAINS_IN_PIECES: dict[tuple[str, str], tuple[int, int]] = _implicit_chains()
 
 # cores for which isoprenoid chains are specified in isoprene units instead of carbon atoms (e.g. MK(7:7))
 CHAINS_IN_ISOPRENE_UNITS: set[str] = {
@@ -166,30 +166,30 @@ CHAINS_IN_ISOPRENE_UNITS: set[str] = {
 }
 
 
-def get_entry_by_abbreviation(name: str) -> pd.DataFrame:
-    """Row of DATA_FRAME_IPL_PIECES (as a one-row DataFrame) of the piece with the abbreviation, the abbreviation
+def piece_entry(name: str) -> pd.DataFrame:
+    """Row of PIECES_TABLE (as a one-row DataFrame) of the piece with the abbreviation, the abbreviation
     must be unique"""
-    match = DATA_FRAME_IPL_PIECES.abbreviation == name
+    match = PIECES_TABLE.abbreviation == name
     assert match.sum() == 1, f'got {match.sum()} matches for {name}'
-    return DATA_FRAME_IPL_PIECES.loc[match, :]
+    return PIECES_TABLE.loc[match, :]
 
 
 _SMILES: dict[str, str] = {e['abbreviation']: e['SMILES'] for e in _entries}
 assert len(_SMILES) == len(_entries), 'abbreviations of pieces.json must be unique'
 
 
-def get_smiles(name: str) -> str:
+def piece_smiles(name: str) -> str:
     """SMILES (with placeholders) of the piece with the abbreviation"""
     return _SMILES[name]
 
 
-def cores_of(backbone: str) -> list[str]:
+def backbone_cores(backbone: str) -> list[str]:
     """Cores that are variants of the backbone (scaffolds.BACKBONES), e.g. 'glycerol' --> ['DAG', 'DEG', 'AEG']"""
     return [core for core, variant in CORE_VARIANTS.items() if variant.backbone == backbone]
 
 
-def find_core(backbone: str, **sites: str) -> str:
-    """Core with the variants of the sites, e.g. find_core('glycerol', sn1='alkyl', sn2='acyl') --> 'AEG'"""
+def core_with_sites(backbone: str, **sites: str) -> str:
+    """Core with the variants of the sites, e.g. core_with_sites('glycerol', sn1='alkyl', sn2='acyl') --> 'AEG'"""
     wanted = CoreVariant.from_json(backbone, sites)
     found = [core for core, variant in CORE_VARIANTS.items() if variant == wanted]
     if not found:
@@ -197,13 +197,13 @@ def find_core(backbone: str, **sites: str) -> str:
     return found[0]
 
 
-def pieces_of(groups: tuple[str, ...]) -> dict[str, str]:
+def pieces_in_groups(groups: tuple[str, ...]) -> dict[str, str]:
     """abbreviation -> SMILES of the pieces in the groups (e.g. HEAD_GROUPS), in the order of pieces.json"""
-    return {e['abbreviation']: e['SMILES'] for g in groups for e in IPL_PIECES[g]}
+    return {e['abbreviation']: e['SMILES'] for g in groups for e in PIECES_BY_GROUP[g]}
 
 
 if __name__ == '__main__':
-    DATA_FRAME_IPL_PIECES.loc[:, 'formula'] = DATA_FRAME_IPL_PIECES.SMILES.apply(smiles_to_formula)
+    PIECES_TABLE.loc[:, 'formula'] = PIECES_TABLE.SMILES.apply(smiles_to_formula)
 
-    print(get_entry_by_abbreviation('DAG'))
-    print(get_smiles('DAG'))
+    print(piece_entry('DAG'))
+    print(piece_smiles('DAG'))

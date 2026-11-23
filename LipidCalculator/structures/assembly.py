@@ -39,12 +39,12 @@ from functools import cached_property, lru_cache
 from typing import Callable, Iterable, Iterator
 
 from LipidCalculator.structures.chains import Chain, max_double_bonds
-from LipidCalculator.structures.isoprenoid.cores import BLOCK_CORE_RE, CORE_TYPES, \
-    format_block_core, format_isoprenoid_chains, parse_block_spec, parse_isoprenoid_chains
-from LipidCalculator.structures.pieces import BLOCK_SPECS, CORE_GROUPS, \
-    CORE_VARIANTS, HEAD_GROUPS, IPL_PIECES, ISOPRENOID_TEMPLATES, chain_targets, n_head_attachments, pieces_of
+from LipidCalculator.structures.isoprenoid.cores import ISOPRENOID_SPEC_RE, CORE_TYPES, \
+    format_isoprenoid_spec, format_isoprenoid_chains, parse_isoprenoid_spec, parse_isoprenoid_chains
+from LipidCalculator.structures.pieces import ISOPRENOID_SPECS, CORE_GROUPS, \
+    CORE_VARIANTS, HEAD_GROUPS, PIECES_BY_GROUP, ISOPRENOID_TEMPLATES, chain_placeholders, n_head_attachments, pieces_in_groups
 
-RULES_PATH: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'assembly_rules.json')
+RULES_FILE: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'assembly_rules.json')
 # value of a head group step that leaves the remaining head group sites free
 END: None = None
 _TEMPLATE_SITE = re.compile(r'\[\*:\d+]')
@@ -76,7 +76,7 @@ class CoreInfo:
 
 
 def _piece_sites(name: str, smiles: str) -> tuple[ChainSite, ...]:
-    targets = chain_targets(smiles)
+    targets = chain_placeholders(smiles)
     if name in CORE_VARIANTS:
         sites = [site for site, _ in CORE_VARIANTS[name].sites]
         return tuple(ChainSite(site, 'sphingoid base' if site == 'base' else 'fatty', t)
@@ -86,18 +86,18 @@ def _piece_sites(name: str, smiles: str) -> tuple[ChainSite, ...]:
 
 
 @lru_cache(maxsize=None)
-def cores() -> dict[str, CoreInfo]:
+def core_infos() -> dict[str, CoreInfo]:
     """The cores in the order of pieces.json, presets of isoprenoid cores are grouped by their core type"""
     from LipidCalculator.structures.equivalence import core_equivalent
     out: dict[str, CoreInfo] = {}
     presets: dict[str, list[str]] = {}
     for group in CORE_GROUPS:
-        for entry in IPL_PIECES[group]:
+        for entry in PIECES_BY_GROUP[group]:
             name, smiles = entry['abbreviation'], entry['SMILES']
             if core_equivalent(name):  # a head group on another core (e.g. DGTS = TMHS DAG)
                 continue
-            if name in BLOCK_SPECS:
-                core_type = BLOCK_CORE_RE.fullmatch(BLOCK_SPECS[name])[1]
+            if name in ISOPRENOID_SPECS:
+                core_type = ISOPRENOID_SPEC_RE.fullmatch(ISOPRENOID_SPECS[name])[1]
                 if core_type not in presets:
                     presets[core_type] = []
                     layouts = CORE_TYPES[core_type].chains
@@ -119,12 +119,12 @@ def cores() -> dict[str, CoreInfo]:
 
 @lru_cache(maxsize=None)
 def _head_smiles() -> dict[str, str]:
-    return pieces_of(HEAD_GROUPS)
+    return pieces_in_groups(HEAD_GROUPS)
 
 
 @lru_cache(maxsize=None)
 def head_chain_sites(head: str) -> tuple[ChainSite, ...]:
-    targets = chain_targets(_head_smiles()[head])
+    targets = chain_placeholders(_head_smiles()[head])
     return tuple(ChainSite(f'{head} chain' + (f' {i}' if len(targets) > 1 else ''), 'fatty', t)
                  for i, t in enumerate(targets, 1))
 
@@ -321,26 +321,26 @@ class Family:
 # ---------------------------------------------------------------------------------------------------------------------
 # rules
 # ---------------------------------------------------------------------------------------------------------------------
-class Rules:
+class AssemblyRules:
     """The rules of assembly_rules.json: which pieces may be added to an assembly next"""
 
     def __init__(self, data: dict, chain_mode: str | None = None):
         """chain_mode: 'sum' or 'sites' instead of the mode of the families (where they have chain rules)"""
         self.data = data
         self.chain_mode = chain_mode
-        self._variants: dict[str | None, 'Rules'] = {chain_mode: self}
+        self._variants: dict[str | None, 'AssemblyRules'] = {chain_mode: self}
         self.chain_rules = {name: ChainRule.from_json(name, d) for name, d in data['chain_rules'].items()}
         self.families = [Family(f['name'], f['match'], f.get('category'), tuple(f['heads']), f['chains'],
                                 f.get('modifications')) for f in data['families']]
 
     @classmethod
-    def load(cls, path: str = RULES_PATH, chain_mode: str | None = None) -> 'Rules':
+    def load(cls, path: str = RULES_FILE, chain_mode: str | None = None) -> 'AssemblyRules':
         with open(path, encoding='utf-8') as f:
             return cls(json.load(f), chain_mode)
 
-    def with_chain_mode(self, chain_mode: str | None) -> 'Rules':
+    def with_chain_mode(self, chain_mode: str | None) -> 'AssemblyRules':
         if chain_mode not in self._variants:
-            self._variants[chain_mode] = Rules(self.data, chain_mode)
+            self._variants[chain_mode] = AssemblyRules(self.data, chain_mode)
         return self._variants[chain_mode]
 
     # --- pieces -------------------------------------------------------------------------------------------------------
@@ -352,13 +352,13 @@ class Rules:
 
     @cached_property
     def _family_of(self) -> dict[str, Family]:
-        return {name: next(f for f in self.families if f.matches(info)) for name, info in cores().items()}
+        return {name: next(f for f in self.families if f.matches(info)) for name, info in core_infos().items()}
 
     def family(self, core: str) -> Family:
         return self._family_of[core]
 
     def category(self, core: str) -> str:
-        return self.family(core).category or cores()[core].group
+        return self.family(core).category or core_infos()[core].group
 
     def _allowed_heads(self, core: str, k: int) -> tuple[str, ...]:
         """Head groups allowed at head group site k of the core"""
@@ -370,11 +370,11 @@ class Rules:
         return _listed_heads(tuple(allowed))
 
     def n_head_sites(self, core: str) -> int:
-        return min(len(self.family(core).heads), cores()[core].n_head_sites)
+        return min(len(self.family(core).heads), core_infos()[core].n_head_sites)
 
     def chain_sites(self, a: Assembly) -> tuple[ChainSite, ...]:
         """Chain sites of the core, then of the head groups"""
-        return cores()[a.core].chain_sites + tuple(s for h in a.heads for s in head_chain_sites(h))
+        return core_infos()[a.core].chain_sites + tuple(s for h in a.heads for s in head_chain_sites(h))
 
     def _chain_mode(self, core: str) -> str:
         family = self.family(core)
@@ -433,7 +433,7 @@ class Rules:
         """What may be added next, None if the assembly is complete"""
         if a.core is None:
             return Options('core', 'core', 'cores of pieces.json, isoprenoid cores by core type',
-                           lambda: list(cores()))
+                           lambda: list(core_infos()))
         if not a.heads_closed:
             k = len(a.heads)
             allowed = self._allowed_heads(a.core, k)
@@ -479,7 +479,7 @@ class Rules:
         return rule.key(a.chains[-1])
 
     def _presets(self, a: Assembly) -> list[str]:
-        presets = list(cores()[a.core].presets)
+        presets = list(core_infos()[a.core].presets)
         if len(a.heads) == 2 and self.family(a.core).heads[1].get('symmetric_cores') == 'ordered':
             second = self._allowed_heads(a.core, 1)
             h1, h2 = a.heads
@@ -510,13 +510,13 @@ class Rules:
     # --- lipids -------------------------------------------------------------------------------------------------------
     def _lipid_core(self, a: Assembly) -> tuple[str, str | None]:
         """Core and core_chains of the Lipid"""
-        info = cores()[a.core]
+        info = core_infos()[a.core]
         if info.kind == 'isoprenoid':
             if a.chain_mode == 'presets':
                 return a.chains[0], None
             if info.single_chains and info.presets:
                 return info.presets[0], '_'.join(a.chains)
-            return format_block_core(a.core, parse_isoprenoid_chains('_'.join(a.chains))), None
+            return format_isoprenoid_spec(a.core, parse_isoprenoid_chains('_'.join(a.chains))), None
         if info.kind == 'template' and a.chain_mode == 'sites':
             return a.core, '_'.join(a.chains)
         return a.core, None
@@ -525,7 +525,7 @@ class Rules:
         from LipidCalculator.structures.lipid import Lipid
         core, core_chains = self._lipid_core(a)
         chains = ()
-        if cores()[a.core].kind == 'piece' and a.chain_mode != 'default':
+        if core_infos()[a.core].kind == 'piece' and a.chain_mode != 'default':
             chains = a.chains[0] if a.chain_mode == 'sum' else a.chains
         db, oh, me = a.modifications or (0, 0, 0)
         return Lipid(a.heads, core, chains, core_chains=core_chains, core_double_bonds=db, core_hydroxy=oh,
@@ -558,11 +558,11 @@ class Rules:
         from LipidCalculator.structures.build import isoprenoid_spec
         spec = isoprenoid_spec(core)
         if spec is not None:
-            core_type, blocks, _ = parse_block_spec(spec)
-            if core_type not in cores():
+            core_type, blocks, _ = parse_isoprenoid_spec(spec)
+            if core_type not in core_infos():
                 return []
-            info = cores()[core_type]
-            preset = core if core in info.presets else next((p for p in info.presets if BLOCK_SPECS[p] == spec), None)
+            info = core_infos()[core_type]
+            preset = core if core in info.presets else next((p for p in info.presets if ISOPRENOID_SPECS[p] == spec), None)
             paths = []
             if preset is not None and not lipid.core_chains:
                 paths.append(('presets', [core_type, *heads, preset, mods]))

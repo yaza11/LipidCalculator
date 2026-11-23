@@ -27,12 +27,12 @@ UNIT_BACKBONE: int = 4
 BRANCH_PHASE: int = 3
 
 
-class NotDescribable(ValueError):
+class NotRecognized(ValueError):
     """The structure is not an isoprenoid core of the kind isoprenoid/cores.py can build"""
 
 
 @dataclass
-class Half:
+class RecognizedHalf:
     anchor: tuple[int, int] | str | None  # (polyol, O of the polyol), 'OH' or None (hydrocarbon end)
     atoms: list[int]  # backbone atoms, from C1
     rings: list[tuple[int, int]] = field(default_factory=list)  # (branched position, backbone position) of the ring
@@ -49,8 +49,8 @@ class Half:
 
 
 @dataclass
-class Chain:
-    halves: list[Half]
+class RecognizedChain:
+    halves: list[RecognizedHalf]
 
     @property
     def kind(self) -> str:
@@ -67,7 +67,7 @@ class Polyol:
 @dataclass
 class Core:
     polyols: list[Polyol]
-    chains: list[Chain]
+    chains: list[RecognizedChain]
     # (chain, half, branched position) of the methyl -> (chain, half, position) of the backbone carbon
     crosslinks: list[tuple[tuple[int, int, int], tuple[int, int, int]]] = field(default_factory=list)
 
@@ -109,7 +109,7 @@ def _polyol(mol: Mol, comp: list[int]) -> Polyol:
     while len(order) < len(comp):
         nxt = [n for n in _carbon_neighbors(mol, order[-1]) if n in comp and n not in order]
         if len(nxt) != 1:
-            raise NotDescribable('branched polyol')
+            raise NotRecognized('branched polyol')
         order.append(nxt[0])
     oxygens = [(_oxygens(mol, c) or [None])[0] for c in order[:3]]
     return Polyol(POLYOLS[len(comp)], order, oxygens)
@@ -147,12 +147,12 @@ def _split(path: list[int], first_units: int) -> tuple[list[int], list[int]]:
     return path[:n], path[n:][::-1]
 
 
-def describe(mol: Mol) -> Core:
-    """Polyols, chains with halves and their modifications (see the module docstring), raises NotDescribable"""
+def recognize(mol: Mol) -> Core:
+    """Polyols, chains with halves and their modifications (see the module docstring), raises NotRecognized"""
     mol = Chem.Mol(mol)
     Chem.RemoveStereochemistry(mol)
     if any(a.GetSymbol() not in ('C', 'O') for a in mol.GetAtoms()):
-        raise NotDescribable('only C and O atoms')
+        raise NotRecognized('only C and O atoms')
     comps = _components(mol)
     polyols, chain_comps = [], []
     for comp in comps:
@@ -163,16 +163,16 @@ def describe(mol: Mol) -> Core:
     # polyols in the order of the atoms of their C1 (e.g. the order of the SMILES)
     polyols.sort(key=lambda p: p.carbons[0])
 
-    chains: list[Chain] = []
+    chains: list[RecognizedChain] = []
     for comp in chain_comps:
         allowed = set(comp)
         heads = [c for c in comp if len(_carbon_neighbors(mol, c)) == 1 and _oxygens(mol, c)]
         if len(heads) == 1:
             path = _longest_path(mol, heads[0], allowed)
-            chains.append(Chain([Half(_anchor(mol, heads[0], polyols), path)]))
+            chains.append(RecognizedChain([RecognizedHalf(_anchor(mol, heads[0], polyols), path)]))
             continue
         if len(heads) % 2:
-            raise NotDescribable(f'chain component with {len(heads)} ends')
+            raise NotRecognized(f'chain component with {len(heads)} ends')
         # pair the ends: disjoint longest paths covering the most atoms
         best = None
         for pairing in _pairings(heads):
@@ -182,14 +182,14 @@ def describe(mol: Mol) -> Core:
             if best is None or sum(map(len, paths)) > sum(map(len, best)):
                 best = paths
         if best is None:
-            raise NotDescribable('ends cannot be paired')
+            raise NotRecognized('ends cannot be paired')
         for path in best:
             if len(path) % UNIT_BACKBONE:
-                raise NotDescribable(f'backbone of {len(path)} carbon atoms is not made of isoprene units')
+                raise NotRecognized(f'backbone of {len(path)} carbon atoms is not made of isoprene units')
             n_units = len(path) // UNIT_BACKBONE
             first, second = _split(path, (n_units + 1) // 2)
-            chains.append(Chain([Half(_anchor(mol, first[0], polyols), first),
-                                 Half(_anchor(mol, second[0], polyols), second)]))
+            chains.append(RecognizedChain([RecognizedHalf(_anchor(mol, first[0], polyols), first),
+                                 RecognizedHalf(_anchor(mol, second[0], polyols), second)]))
 
     core = Core(polyols, chains)
     _modifications(mol, core)
@@ -200,18 +200,18 @@ def describe(mol: Mol) -> Core:
 _ANCHOR_OXYGENS: dict[str, tuple[int, int]] = {'glycerol': (2, 1), 'butanetriol': (1, 2), 'pentanetriol': (1, 2)}
 
 
-def to_block_spec(core: Core) -> str:
+def to_isoprenoid_spec(core: Core) -> str:
     """Spec of isoprenoid/cores.py (e.g. GDGT(40:0(cp7)_40:0(cp7'))) that builds the described core, the polyols in
-    their order in the description where the core type allows it; raises NotDescribable"""
-    from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES, ChainBlock, \
-        ChainLayout, CoreOptions, CrossLink, _TWO_BRIDGES, format_block_core
+    their order in the description where the core type allows it; raises NotRecognized"""
+    from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES, IsoprenoidChain, \
+        ChainLayout, CoreOptions, CrossLink, TWO_BRIDGE_CORES, format_isoprenoid_spec
 
     for core_type, layout in CORE_TYPES.items():
         if len(layout.polyols) != len(core.polyols) or len(layout.chains) != len(core.chains) \
                 or (layout.crosslink is None) != (not core.crosslinks) or len(core.crosslinks) > 1:
             continue
         variants = [(list(layout.chains), False)]
-        if core_type in _TWO_BRIDGES:
+        if core_type in TWO_BRIDGE_CORES:
             (a1, b1), (a2, b2) = (c.anchors for c in layout.chains)
             variants.append(([ChainLayout('bridge', (a1, b2)), ChainLayout('bridge', (a2, b1))], True))
         for chain_layouts, parallel in variants:
@@ -229,10 +229,10 @@ def to_block_spec(core: Core) -> str:
                             crosslink = CrossLink(assignment[m[:2]] + (m[2],), assignment[b[:2]] + (b[2],))
                             if crosslink == layout.crosslink:
                                 crosslink = None
-                        chains = [_chain_block(core, chain_order[j], flips[j], ChainBlock) for j in
+                        chains = [_chain_block(core, chain_order[j], flips[j], IsoprenoidChain) for j in
                                   range(len(chain_layouts))]
-                        return format_block_core(core_type, chains, CoreOptions(crosslink, parallel))
-    raise NotDescribable('no core type of isoprenoid/cores.py has this arrangement of polyols and chains')
+                        return format_isoprenoid_spec(core_type, chains, CoreOptions(crosslink, parallel))
+    raise NotRecognized('no core type of isoprenoid/cores.py has this arrangement of polyols and chains')
 
 
 def _assign(core: Core, chain_layouts, polyol_order, chain_order, flips) -> dict | None:
@@ -268,7 +268,7 @@ def _chain_block(core: Core, c: int, flip: bool, chain_block):
         for p, q in half.rings:
             kind = {3: 'cp', 4: 'ch'}.get(q - p)
             if kind is None:
-                raise NotDescribable(f'ring from C{p} to C{q}')
+                raise NotRecognized(f'ring from C{p} to C{q}')
             rings.append((kind, h, p))
         hydroxy += [(h, p) for p in half.hydroxy]
         methyls += [(h, p) for p in half.methyls]
@@ -278,12 +278,12 @@ def _chain_block(core: Core, c: int, flip: bool, chain_block):
                        hydroxy=tuple(hydroxy), methyls=tuple(methyls), double_bonds=tuple(double_bonds))
 
 
-def describe_smiles(smiles: str) -> str:
-    """Spec of isoprenoid/cores.py for a SMILES (without placeholders), raises NotDescribable"""
+def recognize_smiles(smiles: str) -> str:
+    """Spec of isoprenoid/cores.py for a SMILES (without placeholders), raises NotRecognized"""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
-        raise NotDescribable(f'invalid SMILES {smiles}')
-    return to_block_spec(describe(mol))
+        raise NotRecognized(f'invalid SMILES {smiles}')
+    return to_isoprenoid_spec(recognize(mol))
 
 
 def _pairings(items: list[int]):
@@ -314,16 +314,16 @@ def _modifications(mol: Mol, core: Core) -> None:
                 half.hydroxy.append(p)
         if p % UNIT_BACKBONE == BRANCH_PHASE and p != len(half.atoms) \
                 and not any(n not in where for n in _carbon_neighbors(mol, atom)):
-            raise NotDescribable(f'no methyl at the branched C{p}')
+            raise NotRecognized(f'no methyl at the branched C{p}')
     # side carbons: methyls (bonded to one backbone carbon), rings and cross-links (methyl of a branched carbon bonded
     # to a second backbone carbon)
     side = {n for atom in where for n in _carbon_neighbors(mol, atom) if n not in where}
     for n in side:
         if _oxygens(mol, n):
-            raise NotDescribable('side group is not a methyl')
+            raise NotRecognized('side group is not a methyl')
         bonded = _carbon_neighbors(mol, n)
         if any(m not in where for m in bonded) or len(bonded) > 2:
-            raise NotDescribable('side group is not a methyl')
+            raise NotRecognized('side group is not a methyl')
         branched = [m for m in bonded if where[m][2] % UNIT_BACKBONE == BRANCH_PHASE]
         if len(bonded) == 1:
             c, h, p = where[bonded[0]]
@@ -334,7 +334,7 @@ def _modifications(mol: Mol, core: Core) -> None:
                 pass  # isopropyl end of a chain with one end
             continue
         if not branched:
-            raise NotDescribable('ring or cross-link without a branched carbon')
+            raise NotRecognized('ring or cross-link without a branched carbon')
         # the methyl belongs to the branched carbon nearer to the head (rings close towards the centre)
         owner = min(branched, key=lambda m: where[m][2]) if len(branched) == 2 else branched[0]
         target = next(m for m in bonded if m != owner)
@@ -348,10 +348,10 @@ def _modifications(mol: Mol, core: Core) -> None:
             continue
         a, b = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
         if frozenset((a, b)) not in backbone_bonds:
-            raise NotDescribable('double bond outside the backbone')
+            raise NotRecognized('double bond outside the backbone')
         (c, h, p), (_, h2, q) = where[a], where[b]
         if h != h2:
-            raise NotDescribable('double bond between the halves')
+            raise NotRecognized('double bond between the halves')
         core.chains[c].halves[h].double_bonds.append(min(p, q))
     for chain in core.chains:
         for half in chain.halves:

@@ -6,8 +6,8 @@ from rdkit import Chem
 from rdkit.Chem import Mol, AddHs
 from rdkit.Chem.rdmolops import SanitizeMol
 
-from LipidCalculator.drawing.plotting import plt_indices_bond
-from LipidCalculator.chemistry.mol_utils import add_one_h_for_atom, check_hs_treated_as_neighbors, get_num_hs, \
+from LipidCalculator.drawing.plotting import plot_mol_with_indices
+from LipidCalculator.chemistry.mol_utils import add_one_h_for_atom, has_explicit_hs, get_num_hs, \
     optional_copy_rwmol
 
 PERIODIC_TABLE = Chem.GetPeriodicTable()
@@ -69,7 +69,7 @@ def add_formal_charge_for_atom(mol: Mol, atom_idx: int, copy: bool = True):
     Increment charge for atom at specified index by 1 (making it more positive,
     so taking away an electron). Returns copy of original molecule.
     """
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
     rw_mol = optional_copy_rwmol(mol, copy=copy)
 
     at = rw_mol.GetAtomWithIdx(atom_idx)
@@ -82,7 +82,7 @@ def add_formal_charge_for_atom(mol: Mol, atom_idx: int, copy: bool = True):
 
 def swap_charge_h_hetero(mol: Mol, heteroatom_idx: int, from_hetero: bool, copy: bool = True) -> Mol:
     # TODO: swap radicals
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
     rw_mol = optional_copy_rwmol(mol, copy=copy)
     het_atm = rw_mol.GetAtomWithIdx(heteroatom_idx)
 
@@ -115,7 +115,7 @@ def swap_charge_h_hetero(mol: Mol, heteroatom_idx: int, from_hetero: bool, copy:
 
 def find_available_bond_locations_for_adduct(mol) -> list[int]:
     """Consider all heteroatoms as available bond locations."""
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
 
     heteroatoms: list[int] = [
         idx for idx, atom in enumerate(mol.GetAtoms())
@@ -135,7 +135,7 @@ def _add_adduct_at_idx(mol: Mol, add: Mol, atom_idx: int, plts=False) -> Mol:
     # in combined molecule, indices are continued
     if plts:
         print(f'attempting to form bond between {atom_idx} and {n_atoms}')
-        plt_indices_bond([rw_mol])
+        plot_mol_with_indices([rw_mol])
 
     rw_mol.AddBond(atom_idx, n_atoms, Chem.BondType.ZERO)
     return rw_mol.GetMol()
@@ -194,7 +194,7 @@ def get_mol_with_adduct(
         idx: int = None
 ) -> Mol | list[Mol]:
     assert (add in SUPPORTED_ADDUCT_TYPES) or (add == 'M+'), f'Invalid adduct type: {add}'
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
 
     if return_mode == 'index':
         assert idx is not None
@@ -207,19 +207,19 @@ def get_mol_with_adduct(
     return mol_new
 
 
-def steal_pos_charge_from_adduct(mol_with_adduct: Mol, keep_h: bool, plts=False) -> Mol:
+def transfer_charge_from_adduct(mol_with_adduct: Mol, keep_h: bool, plts=False) -> Mol:
     """
     Break the hydrogen bond, modify charge and radical of heteroatom, remove rest of adduct.
     Warning: This function will add an h atom, regardless of whether one is present in the adduct if keep_h is set to True
 
     Always returns a copy.
     """
-    assert check_hs_treated_as_neighbors(mol_with_adduct)
+    assert has_explicit_hs(mol_with_adduct)
     rw_mol = Chem.RWMol(Mol(mol_with_adduct))
 
     if plts:
         fig, axs = plt.subplots(nrows=5)
-        plt_indices_bond(rw_mol, ax=axs[0], remove_hs=False)
+        plot_mol_with_indices(rw_mol, ax=axs[0], remove_hs=False)
         axs[0].set_title('Original')
 
     # find the hydrogen bond between molecule and adduct
@@ -233,7 +233,7 @@ def steal_pos_charge_from_adduct(mol_with_adduct: Mol, keep_h: bool, plts=False)
     # break the bond
     rw_mol.RemoveBond(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx())
     if plts:
-        plt_indices_bond(rw_mol, ax=axs[1], remove_hs=False)
+        plot_mol_with_indices(rw_mol, ax=axs[1], remove_hs=False)
         axs[1].set_title('hydrogen bond broken')
 
     # begin atom is always that of the molecule
@@ -244,7 +244,7 @@ def steal_pos_charge_from_adduct(mol_with_adduct: Mol, keep_h: bool, plts=False)
     heteroatom.SetFormalCharge(heteroatom.GetFormalCharge() + 1)
 
     if plts:
-        plt_indices_bond(rw_mol, ax=axs[2], remove_hs=False)
+        plot_mol_with_indices(rw_mol, ax=axs[2], remove_hs=False)
         axs[2].set_title('formal charge set')
 
     if keep_h:  # need to balance valence by either adding an H atom or creating a radical
@@ -253,7 +253,7 @@ def steal_pos_charge_from_adduct(mol_with_adduct: Mol, keep_h: bool, plts=False)
         heteroatom.SetNumRadicalElectrons(heteroatom.GetNumRadicalElectrons() + 1)
 
     if plts:
-        plt_indices_bond(rw_mol, ax=axs[3], remove_hs=False)
+        plot_mol_with_indices(rw_mol, ax=axs[3], remove_hs=False)
         axs[3].set_title('hydrogen or radical added')
 
     frags = Chem.GetMolFrags(rw_mol, asMols=True, sanitizeFrags=True)
@@ -265,7 +265,7 @@ def steal_pos_charge_from_adduct(mol_with_adduct: Mol, keep_h: bool, plts=False)
         logger.warning('adding hydrogen for adduct even though adduct does not contain hydrogen!')
 
     if plts:
-        plt_indices_bond(mol, ax=axs[4], remove_hs=False)
+        plot_mol_with_indices(mol, ax=axs[4], remove_hs=False)
         axs[4].set_title('final molecule')
 
     return mol

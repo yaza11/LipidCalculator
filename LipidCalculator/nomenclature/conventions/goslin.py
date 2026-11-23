@@ -34,7 +34,7 @@ def _parser():
 
 
 @lru_cache(maxsize=2 ** 20)
-def parse(name: str):
+def parse_goslin(name: str):
     """pygoslin LipidAdduct of a name, None if it cannot be parsed"""
     parser = _parser()
     if parser is None or not name:
@@ -51,7 +51,7 @@ def normalize(name: str, at_level: str | None = None) -> str | None:
     """Name in the current shorthand notation, at its own level or at a lower level (e.g. 'species' for the sum
     composition), None if Goslin cannot parse it"""
     from pygoslin.domain.LipidLevel import LipidLevel
-    lipid = parse(name)
+    lipid = parse_goslin(name)
     if lipid is None:
         return None
     own = lipid.lipid.info.level
@@ -76,7 +76,7 @@ def shorthand_key(name: str, at_level: str = 'species') -> str:
 
 def sum_formula(name: str) -> str | None:
     """Sum formula Goslin computes for the name (neutral lipid), None if it cannot be parsed"""
-    lipid = parse(name)
+    lipid = parse_goslin(name)
     try:
         return None if lipid is None else lipid.get_sum_formula()
     except Exception:

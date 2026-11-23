@@ -1,4 +1,4 @@
-"""The structure behind a lipid name: building blocks that ipl_automatic_bonds turns into a molecule."""
+"""The structure behind a lipid name: building blocks that build_lipid turns into a molecule."""
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Iterable
@@ -22,7 +22,7 @@ class Lipid:
         Lipid.parse('PC 16:0_18:1')               # LIPID MAPS
         Lipid.parse('2Gly-GDGT-0')                # ArchLips
         Lipid.parse('Crenarchaeol')               # trivial name
-        Lipid.parse('PE DAG C16:0 C18:1')         # pieces, as for ipl_automatic_bonds
+        Lipid.parse('PE DAG C16:0 C18:1')         # pieces, as for build_lipid
         Lipid.parse(['PG', 'AR'])                 # pieces as a list
         Lipid(heads=('PG',), core='AR', core_hydroxy=1)
 
@@ -61,21 +61,21 @@ class Lipid:
     # piece is a representative structure, e.g. the head group may be at another OH)
     isomer: str | None = None
     # lipid class of the name it was parsed from (e.g. 'archaeol', 'tetraether', 'MS-DIAL PC'), not part of the identity
-    family: str = field(default='', compare=False)
+    parsed_as: str = field(default='', compare=False)
     # aspects of the structure that the name it was parsed from leaves open beyond what the building blocks show, e.g.
     # {'sn positions'} for PC 16:0_18:1 or {'chain distribution'} for SM 34:1;O2 (see comparison_levels.py), not part of the
     # identity
-    unspecified: frozenset[str] = field(default=frozenset(), compare=False)
+    unspecified_aspects: frozenset[str] = field(default=frozenset(), compare=False)
 
     def __post_init__(self):
         # accept a single head group as str, lists and chains without C
-        from LipidCalculator.structures.equivalence import canonical
+        from LipidCalculator.structures.equivalence import canonicalize
         heads = (self.heads,) if isinstance(self.heads, str) else tuple(self.heads)
         chains = (self.chains,) if isinstance(self.chains, str) else tuple(self.chains)
         chains = tuple(c if c.startswith('C') else 'C' + c for c in chains)
         # equivalent pieces (head group aliases, cores that are a head group on another core) are mapped to one of
         # them, head groups with chains need a chain (see equivalence.py)
-        heads, core, chains = canonical(heads, self.core, chains)
+        heads, core, chains = canonicalize(heads, self.core, chains)
         object.__setattr__(self, 'heads', heads)
         object.__setattr__(self, 'core', core)
         object.__setattr__(self, 'chains', chains)
@@ -94,7 +94,7 @@ class Lipid:
         return [*self.heads, self.core, *self.chains]
 
     def build_kwargs(self) -> dict:
-        """Keyword arguments for ipl_automatic_bonds"""
+        """Keyword arguments for build_lipid"""
         kwargs = dict(split_chain=len(self.chains) == 1, sort_chains=False)
         if self.core_chains:
             kwargs['core_chains'] = self.core_chains
@@ -108,8 +108,8 @@ class Lipid:
 
     @cached_property
     def _mol(self) -> Mol:
-        from LipidCalculator.structures.build import ipl_automatic_bonds
-        return ipl_automatic_bonds(self.pieces(), **self.build_kwargs())
+        from LipidCalculator.structures.build import build_lipid
+        return build_lipid(self.pieces(), **self.build_kwargs())
 
     def mol(self) -> Mol:
         """The molecule (a copy, so it can be modified)"""
@@ -121,9 +121,9 @@ class Lipid:
 
     @cached_property
     def composition(self):
-        """CompoundDict of the molecule"""
-        from LipidCalculator.chemistry.composition import CompoundDict
-        return CompoundDict.from_mol(self._mol)
+        """Composition of the molecule"""
+        from LipidCalculator.chemistry.composition import Composition
+        return Composition.from_mol(self._mol)
 
     @property
     def formula(self) -> str:
@@ -149,7 +149,7 @@ class Lipid:
         return all_names(self)
 
     def ion(self, adduct):
-        """CompoundDict of the ion (with charge) for an adduct (str like '[M+H]+' or Adduct)"""
+        """Composition of the ion (with charge) for an adduct (str like '[M+H]+' or Adduct)"""
         return _adduct(adduct).ion_composition(self.composition)
 
     def mz(self, adduct) -> float:
@@ -165,7 +165,7 @@ class Lipid:
         """The core lipid (without head groups)"""
         return Lipid(core=self.core, chains=self.chains, core_chains=self.core_chains,
                      core_double_bonds=self.core_double_bonds, core_hydroxy=self.core_hydroxy,
-                     core_methyls=self.core_methyls, family=self.family)
+                     core_methyls=self.core_methyls, parsed_as=self.parsed_as)
 
     def __str__(self) -> str:
         return self.name

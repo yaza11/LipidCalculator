@@ -1,5 +1,5 @@
 """
-The pieces a molecule is built from, separated by spaces, as passed to ipl_automatic_bonds, e.g. PE DAG C16:0 C18:1,
+The pieces a molecule is built from, separated by spaces, as passed to build_lipid, e.g. PE DAG C16:0 C18:1,
 2G GDGT0, PG OH-AR, PE PE GDGT(40:0_40:0(2cp)) or DGTS C34:2.
 
 RULES
@@ -67,10 +67,10 @@ def parse(name: str | Iterable[str]) -> Lipid:
         raise NotSupported(f'{name} has no core')
     if len(heads) > 2:
         raise NotSupported(f'{name} has more than two head groups')
-    return Lipid(tuple(heads), chains=tuple(chains), **core, family='pieces')
+    return Lipid(tuple(heads), chains=tuple(chains), **core, parsed_as='pieces')
 
 
-def name(lipid: Lipid) -> str:
+def format(lipid: Lipid) -> str:
     """e.g. PE DAG C16:0 C18:1, 2G PG Di-uns-GDGT0, PG AR(20:0_25:0)"""
     core = ipl_name(None, lipid.core, [], core_chains=lipid.core_chains, core_double_bonds=lipid.core_double_bonds,
                     core_hydroxy=lipid.core_hydroxy, core_methyls=lipid.core_methyls)

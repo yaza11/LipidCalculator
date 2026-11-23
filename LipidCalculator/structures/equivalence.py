@@ -17,7 +17,7 @@ from collections import Counter
 from functools import lru_cache
 
 from LipidCalculator.structures.pieces import HEAD_GROUPS, CORE_GROUPS, \
-    CHAIN_PLACEHOLDERS, PLACEHOLDER_ELEMENTS, pieces_of
+    CHAIN_PLACEHOLDERS, PLACEHOLDER_ELEMENTS, pieces_in_groups
 from LipidCalculator.structures.lipid import NotSupported
 
 # spelling used for head group aliases (ArchLips mostly writes Ac-, not AC-)
@@ -39,11 +39,11 @@ def _pieces() -> dict[str, tuple[str, str]]:
 
     abbreviation -> (group, SMILES) of pieces.json
     """
-    return {a: (g, smiles) for g in HEAD_GROUPS + CORE_GROUPS for a, smiles in pieces_of((g,)).items()}
+    return {a: (g, smiles) for g in HEAD_GROUPS + CORE_GROUPS for a, smiles in pieces_in_groups((g,)).items()}
 
 
 @lru_cache(maxsize=None)
-def n_chain_targets(piece: str) -> int:
+def n_chain_sites(piece: str) -> int:
     """Chain attachment points of a piece (0 for cores built from isoprene units and ArchLips cores)"""
     if piece not in _pieces():
         return 0
@@ -78,9 +78,9 @@ def head_aliases() -> dict[str, str]:
 
 def _build_key(names: list[str]) -> str | None:
     """Build the molecule from the pieces and get the Inchkey (if possible, otherwise return None)"""
-    from LipidCalculator.structures.build import ipl_automatic_bonds
+    from LipidCalculator.structures.build import build_lipid
     try:
-        return _key(ipl_automatic_bonds(names, split_chain=False, sort_chains=False))
+        return _key(build_lipid(names, split_chain=False, sort_chains=False))
     except Exception:
         return None
 
@@ -90,7 +90,7 @@ def core_equivalent(core: str) -> tuple[str, str, tuple[int, ...]] | None:
     """(head, other core, order of the chains) if the core is a head group on another core, e.g.
     DGTS -> ('TMHS', 'DAG', (1, 0)): DGTS C16:0 C18:1 is TMHS DAG C18:1 C16:0"""
     import warnings
-    if core not in _pieces() or _pieces()[core][0] not in CORE_GROUPS or not (n := n_chain_targets(core)):
+    if core not in _pieces() or _pieces()[core][0] not in CORE_GROUPS or not (n := n_chain_sites(core)):
         return None
     if n > len(_REFERENCE_CHAINS):
         return None
@@ -104,7 +104,7 @@ def core_equivalent(core: str) -> tuple[str, str, tuple[int, ...]] | None:
                 continue
             for other, (other_group, smiles) in _pieces().items():
                 if other == core or other_group not in CORE_GROUPS or '[Fr]' not in smiles \
-                        or n_chain_targets(other) + n_chain_targets(head) != n \
+                        or n_chain_sites(other) + n_chain_sites(head) != n \
                         or _composition(head) + _composition(other) != composition:
                     continue
                 reference = reference or _build_key([core, *chains])
@@ -114,7 +114,7 @@ def core_equivalent(core: str) -> tuple[str, str, tuple[int, ...]] | None:
     return None
 
 
-def canonical(heads: tuple[str, ...], core: str, chains: tuple[str, ...]
+def canonicalize(heads: tuple[str, ...], core: str, chains: tuple[str, ...]
               ) -> tuple[tuple[str, ...], str, tuple[str, ...]]:
     """Canonical heads, core and chains (see the module docstring), raises NotSupported for head groups whose chains
     stay empty"""
@@ -126,11 +126,11 @@ def canonical(heads: tuple[str, ...], core: str, chains: tuple[str, ...]
             chains = tuple(chains[i] for i in order)
     # head groups with chains: chains are attached to the core first, then to the head groups in their order, a
     # single chain is a sum composition that is split over all attachment points
-    n_targets = n_chain_targets(core) + sum(n_chain_targets(h) for h in heads)
+    n_targets = n_chain_sites(core) + sum(n_chain_sites(h) for h in heads)
     if len(chains) != 1 or n_targets < 2:
-        start = n_chain_targets(core)
+        start = n_chain_sites(core)
         for head in heads:
-            n = n_chain_targets(head)
+            n = n_chain_sites(head)
             given = [c for c in chains[start:start + n] if c not in ('C0:0', 'C0:0;')]
             if n and not given and not (len(chains) == 1 and n_targets == 1):
                 raise NotSupported(f'{head} needs a chain, without it the lipid is the one without the acyl group')

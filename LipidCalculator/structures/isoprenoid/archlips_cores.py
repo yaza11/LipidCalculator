@@ -17,8 +17,8 @@ import re
 import sys
 from functools import lru_cache
 
-from LipidCalculator.structures.isoprenoid.cores import is_block_core, block_core_mol, \
-    block_core_smiles
+from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, isoprenoid_spec_mol, \
+    isoprenoid_spec_smiles
 
 PATH_TABLE: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data',
                                'archlips_cores.json')
@@ -54,7 +54,7 @@ def _canonical(mol) -> str:
 def archlips_cores() -> dict[str, str]:
     """ArchLips core name -> canonical SMILES without stereochemistry (free OH groups, no placeholders)"""
     from LipidCalculator.structures.build import remove_placeholder_atoms
-    return {name: _canonical(remove_placeholder_atoms(block_core_mol(spec))) if is_block_core(spec) else spec
+    return {name: _canonical(remove_placeholder_atoms(isoprenoid_spec_mol(spec))) if is_isoprenoid_spec(spec) else spec
             for name, spec in archlips_core_specs().items()}
 
 
@@ -67,8 +67,8 @@ def archlips_core_smiles(name: str) -> str:
     """SMILES with Fr placeholders (marked by atom map numbers) at the free primary OH groups, those of the polyols
     first (head groups), then those at chain ends (GDDs)"""
     spec = archlips_core_specs()[name]
-    if is_block_core(spec):
-        return block_core_smiles(spec)
+    if is_isoprenoid_spec(spec):
+        return isoprenoid_spec_smiles(spec)
     return _placeholders_at_primary_oh(spec)
 
 
@@ -99,18 +99,18 @@ def _placeholders_at_primary_oh(smiles: str) -> str:
     return Chem.MolToSmiles(out).replace('[O]', 'O')
 
 
-def to_spec(smiles: str) -> str:
+def smiles_to_isoprenoid_spec(smiles: str) -> str:
     """Spec of isoprenoid/cores.py that builds the structure (verified), the SMILES if there is none"""
     from rdkit import Chem
     from LipidCalculator.structures.build import remove_placeholder_atoms
-    from LipidCalculator.structures.isoprenoid.recognize import NotDescribable, \
-        describe_smiles
+    from LipidCalculator.structures.isoprenoid.recognize import NotRecognized, \
+        recognize_smiles
 
     try:
-        spec = describe_smiles(smiles)
-    except NotDescribable:
+        spec = recognize_smiles(smiles)
+    except NotRecognized:
         return smiles
-    rebuilt = _canonical(remove_placeholder_atoms(block_core_mol(spec)))
+    rebuilt = _canonical(remove_placeholder_atoms(isoprenoid_spec_mol(spec)))
     return spec if rebuilt == _canonical(Chem.MolFromSmiles(smiles)) else smiles
 
 
@@ -133,7 +133,7 @@ def build_table(path_msp: str, path_out: str = PATH_TABLE) -> dict[str, str]:
                 name = value.strip()
             elif key == 'smiles' and name and name not in table and CORE_NAME.fullmatch(name) \
                     and name not in EXCLUDED:
-                table[name] = to_spec(_canonical(Chem.MolFromSmiles(value.strip())))
+                table[name] = smiles_to_isoprenoid_spec(_canonical(Chem.MolFromSmiles(value.strip())))
                 old = previous.get(name, '')
                 if (m := re.fullmatch(r'(.+);(heads=[\d,]+)\)', old)) and m[1] + ')' == table[name]:
                     table[name] = old

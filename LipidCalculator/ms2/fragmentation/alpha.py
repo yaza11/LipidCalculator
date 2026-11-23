@@ -3,15 +3,15 @@ from rdkit import Chem
 from rdkit.Chem import Mol, Atom, AddHs
 
 from LipidCalculator.ms2.fragmentation.common import SUPPORTED_HETEROATOMS
-from LipidCalculator.drawing.plotting import plt_indices_bond
-from LipidCalculator.chemistry.mol_utils import bump_bond_order, check_hs_treated_as_neighbors
+from LipidCalculator.drawing.plotting import plot_mol_with_indices
+from LipidCalculator.chemistry.mol_utils import bump_bond_order, has_explicit_hs
 
 
 def find_alpha_cleavage_positions(mol: Chem.Mol) -> list[tuple[int, int]]:
     # need heteroatom with radical and charge
     # need alpha carbon next to it
     # need another carbon next to alpha carbon
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
 
     possible_alpha_cleavage_positions: list[tuple[int, int]] = []
     for atom in mol.GetAtoms():
@@ -38,12 +38,12 @@ def find_alpha_cleavage_positions(mol: Chem.Mol) -> list[tuple[int, int]]:
     return possible_alpha_cleavage_positions
 
 
-def get_alpha_cleaved(
+def cleave_alpha(
         mol: Mol,
         atom_charged_radical_idx: int,
         atom_accepting_radical_idx: int
 ):
-    assert check_hs_treated_as_neighbors(mol)
+    assert has_explicit_hs(mol)
 
     rw_mol = Chem.RWMol(Mol(mol))
 
@@ -84,9 +84,9 @@ def get_alpha_cleaved(
 if __name__ == "__main__":
     # reproducing example from https://en.wikipedia.org/wiki/Fragmentation_(mass_spectrometry)
     mol = AddHs(Chem.MolFromSmiles("CCC([OH+])CC"))
-    plt_indices_bond([mol], remove_hs=True)
+    plot_mol_with_indices([mol], remove_hs=True)
 
     print(find_alpha_cleavage_positions(mol))
 
-    frags = get_alpha_cleaved(mol, 3, 1)
-    plt_indices_bond(frags, remove_hs=True)
+    frags = cleave_alpha(mol, 3, 1)
+    plot_mol_with_indices(frags, remove_hs=True)

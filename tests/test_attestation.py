@@ -9,9 +9,9 @@ attestation built from a few lipids, and the stored attestation if it is availab
 import os
 from functools import lru_cache
 
-from LipidCalculator.structures.assembly import END, Assembly, Rules
-from LipidCalculator.structures.attestation import ATTESTED_PATH, Attestation, \
-    AttestedRules, path_of
+from LipidCalculator.structures.assembly import END, Assembly, AssemblyRules
+from LipidCalculator.structures.attestation import ATTESTATION_FILE, Attestation, \
+    AttestedRules, assembly_path
 from LipidCalculator.structures.lipid import Lipid
 
 REFERENCES: list[tuple[str, str]] = [
@@ -28,8 +28,8 @@ REFERENCES: list[tuple[str, str]] = [
 
 
 @lru_cache(maxsize=None)
-def _rules() -> Rules:
-    return Rules.load()
+def _rules() -> AssemblyRules:
+    return AssemblyRules.load()
 
 
 @lru_cache(maxsize=None)
@@ -40,12 +40,12 @@ def _attestation() -> Attestation:
 def test_paths():
     rules = _rules()
     # chains at the granularity of the tree: PC 16:0_18:1 is attested as the sum composition PC 34:1
-    assert path_of(rules, Lipid.parse('PC 16:0_18:1')) == ('DAG', ('PC',), (('C34:1',),), (0, 0, 0))
+    assert assembly_path(rules, Lipid.parse('PC 16:0_18:1')) == ('DAG', ('PC',), (('C34:1',),), (0, 0, 0))
     # ring patterns of tetraethers are named cores, also ArchLips regioisomers
-    assert path_of(rules, Lipid.parse('2Gly-GDGT-2a'))[2] == ('GDGT-2a',)
-    assert path_of(rules, Lipid.parse('PG-Archaeol(20:0_25:0)'))[:3] == ('AR', ('PG',), ('20:0', '25:0'))
+    assert assembly_path(rules, Lipid.parse('2Gly-GDGT-2a'))[2] == ('GDGT-2a',)
+    assert assembly_path(rules, Lipid.parse('PG-Archaeol(20:0_25:0)'))[:3] == ('AR', ('PG',), ('20:0', '25:0'))
     # lyso lipids have no sum composition step
-    assert isinstance(path_of(rules, Lipid.parse('LPC 18:1')), str)
+    assert isinstance(assembly_path(rules, Lipid.parse('LPC 18:1')), str)
 
 
 def test_sources():
@@ -97,7 +97,7 @@ def test_relaxed_chains():
 
 def test_stored_attestation():
     """The stored attestation (built from the reference library and LMSD) is reproduced by the strict walk"""
-    if not os.path.exists(ATTESTED_PATH):
+    if not os.path.exists(ATTESTATION_FILE):
         import pytest
         pytest.skip('no stored attestation, run attestation.py')
     attestation = Attestation.load()

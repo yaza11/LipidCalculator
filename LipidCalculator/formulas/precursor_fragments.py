@@ -21,12 +21,12 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import csc_matrix
 
-from LipidCalculator import Adduct, CompoundDict
+from LipidCalculator import Adduct, Composition
 from LipidCalculator.chemistry.composition import hill_formula
 from LipidCalculator.chemistry.valences import SENIOR_VALENCES, VALENCE_ELECTRONS
 from LipidCalculator.formulas.constraints import FormulaConstraints, dbe_rule
-from LipidCalculator.formulas.element_bounds import Composition, parse_composition
-from LipidCalculator.formulas.milp import find_k_top_solutions
+from LipidCalculator.formulas.element_bounds import Counts, parse_composition
+from LipidCalculator.formulas.milp import top_k_formulas
 from LipidCalculator.formulas.enumeration import LinearRule, enumerate_counts, to_compositions
 from LipidCalculator.isotopes.carbon_range import carbon_range_from_i1_i0, isotope_ratio_i1_i0
 from LipidCalculator.isotopes.score import IsotopeScore, isotope_score, theoretical_pattern
@@ -48,19 +48,19 @@ def _adduct(adduct: str | Adduct) -> Adduct:
     return adduct if isinstance(adduct, Adduct) else Adduct(adduct)
 
 
-def ion_of(composition: Composition, adduct: str | Adduct) -> Composition:
+def ion_of(composition: Counts, adduct: str | Adduct) -> Counts:
     """Atoms of the ion of a neutral molecule with the adduct (Adduct.ion_composition as plain dict)"""
-    return parse_composition(_adduct(adduct).ion_composition(CompoundDict(dict(composition))))[0]
+    return parse_composition(_adduct(adduct).ion_composition(Composition(dict(composition))))[0]
 
 
-def ion_formula(composition: Composition, charge: int) -> str:
+def ion_formula(composition: Counts, charge: int) -> str:
     """Hill formula of the ion made of the atoms in composition with the charge, e.g. C5H15NO4P+"""
     return hill_formula({**composition, '+': charge}, with_charge=True)
 
 
-def ion_mz(composition: Composition, charge: int) -> float:
+def ion_mz(composition: Counts, charge: int) -> float:
     """m/z of the ion made of the atoms in composition with the charge"""
-    return CompoundDict({**composition, '+': charge}).mz
+    return Composition({**composition, '+': charge}).mz
 
 
 @dataclass
@@ -81,7 +81,7 @@ class PeakFormulaAssignment:
     mz: float
     intensity: float
     formula: str | None = None
-    composition: Composition | None = None
+    composition: Counts | None = None
     error_mda: float | None = None
     alternatives: list[tuple[str, float]] = field(default_factory=list)
     pinned: bool = False
@@ -98,10 +98,10 @@ class PrecursorCandidate:
     score: weighted mean of the isotope score and ms2_score (those that are available)
     """
     formula: str
-    composition: Composition
+    composition: Counts
     adduct: str
     ion_formula: str
-    ion_composition: Composition
+    ion_composition: Counts
     error_ppm: float
     error_mda: float
     dbe: float
@@ -115,13 +115,13 @@ class PrecursorCandidate:
 
 
 # ---- compositions of fragments and differences ---------------------------------------------------------------
-def is_subformula(small: Composition, large: Composition) -> bool:
+def is_subformula(small: Counts, large: Counts) -> bool:
     return all(count <= large.get(el, 0) for el, count in small.items())
 
 
 def _ion_rules_mask(elements: list[str], counts: np.ndarray, charge: int, allow_radicals: bool) -> np.ndarray:
     """Non-empty compositions (rows of counts) of ions (charge 0: neutral losses) that are even-electron unless
-    radicals are allowed (as CompoundDict.is_lewis of the ion), the RDBE is a linear rule of enumerate_counts"""
+    radicals are allowed (as Composition.is_lewis of the ion), the RDBE is a linear rule of enumerate_counts"""
     fulfilled = counts.sum(axis=1) > 0
     if not allow_radicals:
         valence_electrons = counts @ np.array([VALENCE_ELECTRONS[el] for el in elements])
@@ -131,7 +131,7 @@ def _ion_rules_mask(elements: list[str], counts: np.ndarray, charge: int, allow_
 
 def fragment_counts(
         mz: float,
-        max_counts: Composition,
+        max_counts: Counts,
         constraints: FormulaConstraints,
         charge: int = 1
 ) -> tuple[list[str], np.ndarray, np.ndarray]:
@@ -149,10 +149,10 @@ def fragment_counts(
 
 def fragment_formulas(
         mz: float,
-        precursor_ion: Composition,
+        precursor_ion: Counts,
         constraints: FormulaConstraints,
         charge: int = 1
-) -> list[tuple[Composition, float]]:
+) -> list[tuple[Counts, float]]:
     """fragment_counts of the subformulas of the precursor ion as (composition, error of the m/z in Da)"""
     elements, counts, mz_errors = fragment_counts(mz, precursor_ion, constraints, charge)
     return list(zip(to_compositions(elements, counts), (float(error) for error in mz_errors)))
@@ -161,11 +161,11 @@ def fragment_formulas(
 def delta_formulas(
         delta_mz: float,
         tolerance: float,
-        within: Composition | None = None,
+        within: Counts | None = None,
         charge: int = 1,
         allow_radicals: bool = False,
         elements: list[str] = None
-) -> list[tuple[Composition, float]]:
+) -> list[tuple[Counts, float]]:
     """
     Neutral formulas for the difference of two peaks of charge `charge` (e.g. losses like H2O between fragments), as
     (composition, error in Da), smallest error first. within: the loss must be a subformula of it (e.g. the precursor
@@ -204,8 +204,8 @@ def select_peaks(
     return sorted((float(mzs[i]), float(intensities[i])) for i in most_intense_idcs)
 
 
-def _consistent(alternatives_of_peaks: dict[float, list[tuple[Composition, float]]],
-                differences: list[PeakDifference]) -> dict[float, list[tuple[Composition, float]]]:
+def _consistent(alternatives_of_peaks: dict[float, list[tuple[Counts, float]]],
+                differences: list[PeakDifference]) -> dict[float, list[tuple[Counts, float]]]:
     """Keep the alternatives (composition, error) of peaks connected by differences that are consistent with an
     alternative of the other peak (repeated until nothing changes)"""
     changed = True
@@ -217,7 +217,7 @@ def _consistent(alternatives_of_peaks: dict[float, list[tuple[Composition, float
                 continue
             loss = None if difference.formula is None else parse_composition(difference.formula)[0]
 
-            def fits(composition_high: Composition, composition_low: Composition) -> bool:
+            def fits(composition_high: Counts, composition_low: Counts) -> bool:
                 if loss is None:
                     return is_subformula(composition_low, composition_high)
                 elements = set(composition_high) | set(composition_low) | set(loss)
@@ -236,7 +236,7 @@ def _consistent(alternatives_of_peaks: dict[float, list[tuple[Composition, float
 
 
 def assign_fragments(
-        precursor_ion: Composition,
+        precursor_ion: Counts,
         peaks: list[tuple[float, float]],
         constraints: FormulaConstraints,
         charge: int = 1,
@@ -249,7 +249,7 @@ def assign_fragments(
     The assigned formula of a peak is its alternative with the smallest m/z error.
     """
     pinned = {peak_key(mz): formula for mz, formula in (pinned or {}).items()}
-    alternatives_of_peaks: dict[float, list[tuple[Composition, float]]] = {}
+    alternatives_of_peaks: dict[float, list[tuple[Counts, float]]] = {}
     for mz, _ in peaks:
         key = peak_key(mz)
         if key in pinned:
@@ -306,7 +306,7 @@ def precursor_bounds(
         adduct: str | Adduct,
         constraints: FormulaConstraints,
         ms1: tuple = None,
-        min_ion_composition: Composition = None
+        min_ion_composition: Counts = None
 ) -> tuple[list[int], list[int]]:
     """
     Lower and upper element counts of the neutral precursor (order of constraints.element_list): the constraints and
@@ -348,8 +348,8 @@ def find_precursor_candidates(
         constraints: FormulaConstraints,
         n_max: int | None = 20,
         ms1: tuple = None,
-        min_ion_composition: Composition = None
-) -> list[Composition]:
+        min_ion_composition: Counts = None
+) -> list[Counts]:
     """
     Neutral compositions of the precursor within the MS1 tolerance that fulfil the constraints and precursor_bounds,
     smallest m/z error first, at most n_max (None: all). Found by exact enumeration (enumerate_counts), the MILP of
@@ -373,7 +373,7 @@ def find_precursor_candidates(
         return to_compositions(found_elements, counts if n_max is None else counts[:n_max])
     min_ratios, max_ratios = constraints.encoded_ratios(elements)
     exclusive_idcs = [elements.index(el) for el in constraints.exclusive_elements if el in elements]
-    solutions, _ = find_k_top_solutions(
+    solutions, _ = top_k_formulas(
         molecule_mass, [isotope_mass(el) for el in elements], lower, upper,
         mass_tolerance_Da=mass_tolerance, min_ratios=min_ratios, max_ratios=max_ratios,
         add_multi_el_constraint_for=exclusive_idcs or None, elements=elements, dbe_range=constraints.dbe_range,
@@ -382,7 +382,7 @@ def find_precursor_candidates(
     return [{el: int(count) for el, count in zip(elements, solution) if count} for solution in solutions]
 
 
-def _isotope_score(ion: Composition, charge: int, mz: float, ms1: tuple,
+def _isotope_score(ion: Counts, charge: int, mz: float, ms1: tuple,
                    constraints: FormulaConstraints) -> IsotopeScore:
     return isotope_score(theoretical_pattern({**ion, '+': charge}, resolution=constraints.ms1_resolution),
                          ms1[0], ms1[1], constraints.ms1_tolerance(mz),
@@ -396,7 +396,7 @@ def _weighted_mean(weights_and_scores: list[tuple[float, float | np.ndarray]]) -
 
 
 def score_candidate(
-        composition: Composition,
+        composition: Counts,
         mz: float,
         adduct: str | Adduct,
         constraints: FormulaConstraints,
@@ -410,7 +410,7 @@ def score_candidate(
     adduct = _adduct(adduct)
     charge = adduct.charge
     ion = ion_of(composition, adduct)
-    molecule = CompoundDict(dict(composition))
+    molecule = Composition(dict(composition))
     mz_theoretical = adduct.mass_to_mz(molecule.mass)
     candidate = PrecursorCandidate(
         formula=hill_formula(composition), composition=composition,
@@ -434,7 +434,7 @@ def score_candidate(
 
 
 def explained_intensities(
-        ions: list[Composition],
+        ions: list[Counts],
         peaks: list[tuple[float, float]],
         constraints: FormulaConstraints,
         charge: int = 1,
@@ -486,7 +486,7 @@ def rank_candidates(
         pinned: dict[float, str] = None,
         differences: list[PeakDifference] = None,
         weights: tuple[float, float] = (1., 1.),
-        compositions: list[Composition] = None,
+        compositions: list[Counts] = None,
         max_enumerated: int = 20000
 ) -> list[PrecursorCandidate]:
     """
@@ -523,9 +523,9 @@ def rank_candidates(
                                                      abs(candidate.error_ppm)))
 
 
-def union_of_pinned(pinned: dict[float, str] | None) -> Composition:
+def union_of_pinned(pinned: dict[float, str] | None) -> Counts:
     """Smallest composition containing all pinned fragment formulas"""
-    union: Composition = {}
+    union: Counts = {}
     for formula in (pinned or {}).values():
         for el, count in parse_composition(formula)[0].items():
             union[el] = max(union.get(el, 0), count)
@@ -609,7 +609,7 @@ def joint_search(
     Precursor and fragment formulas found together: maximise the intensity of the MS2 peaks explained by subformulas
     of the precursor ion, with small penalties for the m/z errors of precursor and fragments (weights relative to the
     explained intensity fraction). Constraints of the precursor as in find_precursor_candidates (rows as in
-    milp.get_ks_solution), fragments are even-electron ions (unless radicals are allowed) with
+    milp.solve_formula_milp), fragments are even-electron ions (unless radicals are allowed) with
     RDBE >= fragment_min_dbe. Pinned fragment formulas and differences between peaks are fixed. The n_solutions best
     precursors are enumerated (exclusion cuts), then scored like rank_candidates (exact fragment assignment and isotope
     score). Slow for many peaks, rank_candidates is the fast alternative.
@@ -740,7 +740,7 @@ def joint_search(
                 model.add_row({counts_high[el]: 1, counts_low[el]: -1}, loss.get(el, 0), loss.get(el, 0))
 
     # enumerate precursors: exclude earlier solutions by at least one different element count of the precursor
-    solutions: list[Composition] = []
+    solutions: list[Counts] = []
     for _ in range(n_solutions):
         result = model.solve(time_limit)
         if result.x is None or result.status not in (0, 1):

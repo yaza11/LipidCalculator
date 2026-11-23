@@ -1,4 +1,4 @@
-from LipidCalculator.chemistry.composition import CompoundDict, NEG_SIGN
+from LipidCalculator.chemistry.composition import Composition, NEG_SIGN
 
 # from LipidCalculator.chemistry.isotope_data import Isotope
 
@@ -50,9 +50,9 @@ masses = [
 
 
 def test_algebra_dicts():
-    d0 = CompoundDict('')
-    d1 = CompoundDict({'O': 5, 'H': 6})
-    d2 = CompoundDict({'O': 10, 'C': 2})
+    d0 = Composition('')
+    d1 = Composition({'O': 5, 'H': 6})
+    d2 = Composition({'O': 10, 'C': 2})
 
     print(d0)
     print(d1 + d2)
@@ -65,12 +65,12 @@ def test_algebra_dicts():
 
 def test_formulas():
     for f, d in zip(formulas, dicts):
-        print(f, CompoundDict(f), CompoundDict(d))
-        assert CompoundDict(f) == CompoundDict(d), \
-            f'parsed ({CompoundDict(f).composition}) != expected ({CompoundDict(d).composition})'
+        print(f, Composition(f), Composition(d))
+        assert Composition(f) == Composition(d), \
+            f'parsed ({Composition(f).composition}) != expected ({Composition(d).composition})'
 
 
 def test_masses():
     for f, m in zip(formulas, masses):
-        c = CompoundDict(f)
+        c = Composition(f)
         assert abs(c.mass - m) < 1e-4

@@ -10,17 +10,17 @@ from rdkit.Chem import Mol, rdMolDescriptors, inchi, GetFormalCharge, RWMol, Ato
 from rdkit.Chem.Descriptors import ExactMolWt
 from rdkit.Chem.rdmolops import SanitizeMol
 
-from LipidCalculator import CompoundDict
+from LipidCalculator import Composition
 from LipidCalculator.ms2.adduct_placement import get_mol_with_adduct, find_available_bond_locations_for_adduct, \
-    steal_pos_charge_from_adduct
+    transfer_charge_from_adduct
 
-from LipidCalculator.ms2.fragmentation.alpha import find_alpha_cleavage_positions, get_alpha_cleaved
-from LipidCalculator.ms2.fragmentation.inductive import get_inductively_cleaved, find_inductive_cleavage_positions
-from LipidCalculator.ms2.fragmentation.sigma import find_sigma_cleavage_positions, get_sigma_cleaved
-from LipidCalculator.drawing.plotting import mol_to_img, plt_indices_bond
+from LipidCalculator.ms2.fragmentation.alpha import find_alpha_cleavage_positions, cleave_alpha
+from LipidCalculator.ms2.fragmentation.inductive import cleave_inductive, find_inductive_cleavage_positions
+from LipidCalculator.ms2.fragmentation.sigma import find_sigma_cleavage_positions, cleave_sigma
+from LipidCalculator.drawing.plotting import mol_to_img, plot_mol_with_indices
 import logging
 
-from LipidCalculator.chemistry.mol_utils import check_hs_treated_as_neighbors
+from LipidCalculator.chemistry.mol_utils import has_explicit_hs
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def _find_cleavage_positions(
     return out
 
 
-def _fragments_sort_by_charge(fragments: Iterable['Fragment']) -> dict[ChargeType, list['Fragment']]:
+def _group_by_charge_sign(fragments: Iterable['Fragment']) -> dict[ChargeType, list['Fragment']]:
     """Split an iterable of fragments into neutral, positive and negative ones"""
     out: dict[ChargeType, list['Fragment']] = {'neutral': [], 'positive': [], 'negative': []}
     for frag in fragments:
@@ -62,16 +62,16 @@ def _fragments_sort_by_charge(fragments: Iterable['Fragment']) -> dict[ChargeTyp
     return out
 
 
-def get_predicted_pattern_from_fragments(frags: Iterable['Fragment']) -> list['Fragment']:
+def merge_fragments_by_formula(frags: Iterable['Fragment']) -> list['Fragment']:
     """Bin Fragments with the same formula"""
     frags_binned: list[Fragment] = []
-    formulas_plot: list[CompoundDict] = []
+    formulas_plot: list[Composition] = []
     for frag in frags:
-        if (cd := CompoundDict(frag.formula)) not in formulas_plot:
+        if (composition := Composition(frag.formula)) not in formulas_plot:
             frags_binned.append(frag.copy())
-            formulas_plot.append(cd)
+            formulas_plot.append(composition)
         else:
-            idx = formulas_plot.index(cd)
+            idx = formulas_plot.index(composition)
             frag_plot = frags_binned[idx]
             frag_plot.probability += frag.probability
             frag_plot.recursion_depth = min(
@@ -111,7 +111,7 @@ def plot_ms2_prediction(
 
     # combine fragments with the same formula
     # add probabilities, use lower recursion
-    frags_plot = get_predicted_pattern_from_fragments(fragments)
+    frags_plot = merge_fragments_by_formula(fragments)
 
     ct_to_color = {
         None: 'blue',
@@ -148,8 +148,8 @@ def plot_ms2_prediction(
         txt = f'{frag.formula}\n({cleave_type_ann}, {lbl_mz})'
         ax.text(x, ymin if as_negative else ymax, txt, rotation=45)
         # only add structure for more than 5 atoms
-        cd = CompoundDict(frag.formula)
-        num_non_h = sum([v for k, v in cd.composition.items() if k not in ('H', '+', '-')])
+        composition = Composition(frag.formula)
+        num_non_h = sum([v for k, v in composition.composition.items() if k not in ('H', '+', '-')])
         if (not add_struct_plots) or (num_non_h <= 3):
             continue
         ax.plot(*p, transform=tr, marker='o', c='r')
@@ -189,7 +189,7 @@ def _find_movable_charges(mol: Mol, charge_type: ChargeType, as_h_plus: bool, pl
         if _is_charge_right(atom) and _is_charge_movable(atom):
             candidates.append(idx)
     if plts:
-        plt_indices_bond(mol)
+        plot_mol_with_indices(mol)
         print(f'identified the following positions as movable: {candidates}')
     return candidates
 
@@ -280,11 +280,11 @@ class Fragment:
             charge_movement_as_h_plus: bool = False,
     ):
         assert allow_charge_relocation is not None
-        if not check_hs_treated_as_neighbors(mol):
+        if not has_explicit_hs(mol):
             print('this molecule does not conform with the explicit H rule:')
-            plt_indices_bond(mol, remove_hs=False)
+            plot_mol_with_indices(mol, remove_hs=False)
             plt.show()
-        assert check_hs_treated_as_neighbors(mol)
+        assert has_explicit_hs(mol)
         self.mol = mol
         self.recursion_depth = recursion_depth
         self.probability = probability
@@ -352,11 +352,11 @@ class Fragment:
 
         for cleavage_type, positions in cleavage_pos.items():
             if cleavage_type == 'SIGMA':
-                split_func = get_sigma_cleaved
+                split_func = cleave_sigma
             elif cleavage_type == 'ALPHA':
-                split_func = get_alpha_cleaved
+                split_func = cleave_alpha
             elif cleavage_type == 'INDUCTIVE':
-                split_func = get_inductively_cleaved
+                split_func = cleave_inductive
             else:
                 raise ValueError(f'Unknown cleavage type: {cleavage_type}')
             for position in positions:
@@ -365,8 +365,8 @@ class Fragment:
                     parts: tuple[Mol, Mol] = split_func(self.mol, *position)
                     if DEBUG_SPLITTING:
                         fig, axs = plt.subplots(nrows=2)
-                        plt_indices_bond(self.mol, ax=axs[0])
-                        plt_indices_bond(parts, ax=axs[1])
+                        plot_mol_with_indices(self.mol, ax=axs[0])
+                        plot_mol_with_indices(parts, ax=axs[1])
                         fig.suptitle(
                             f'Splitting of molecule at {position} with {cleavage_type}'
                         )
@@ -420,7 +420,7 @@ class Fragment:
                                 fig, axs = plt.subplots(nrows=2)
                                 fig.suptitle(
                                     f'Charge moved from {idx_charge} to {idx_destination} (as H+={self.charge_movement_as_h_plus})')
-                                plt_indices_bond(frag.mol, ax=axs[0], remove_hs=False)
+                                plot_mol_with_indices(frag.mol, ax=axs[0], remove_hs=False)
                             mol_with_moved_charge: Mol = _move_charge(
                                 frag.mol,
                                 idx_charge,
@@ -428,7 +428,7 @@ class Fragment:
                                 as_h_plus=self.charge_movement_as_h_plus
                             )
                             if DEBUG_CHARGE_MOVEMENT:
-                                plt_indices_bond(mol_with_moved_charge, ax=axs[1], remove_hs=False)
+                                plot_mol_with_indices(mol_with_moved_charge, ax=axs[1], remove_hs=False)
                                 _figure_wait_until_pressed(fig)
 
                             frag_charged: Fragment = Fragment(
@@ -541,7 +541,7 @@ class FragmentTree:
                 if adduct_type == 'M+':  # nothing to steal from
                     _mol_with_h_plus = _mol_with_adduct
                 else:
-                    _mol_with_h_plus = steal_pos_charge_from_adduct(
+                    _mol_with_h_plus = transfer_charge_from_adduct(
                         _mol_with_adduct, keep_h=_keep_h, plts=False
                     )
                 self._ions.append(
@@ -569,7 +569,7 @@ class FragmentTree:
             keep_hs = [t[2] for t in self._ion_location_and_types]
         for _ion, _pos, _type, _keep_h in zip(self._ions, positions, types, keep_hs):
             fig, ax = plt.subplots()
-            plt_indices_bond(_ion.mol, ax=ax)
+            plot_mol_with_indices(_ion.mol, ax=ax)
             fig.suptitle(
                 f'Ion with {_type} adduct at idx {_pos} (H was {'' if _keep_h else 'not '}kept, m/z={_ion.mz:.4f}, f={_ion.formula})')
             if DEBUG_IONS:
@@ -602,7 +602,7 @@ class FragmentTree:
 
         frags = self.get_all_fragments()
         frags_sorted: dict[ChargeType, list[Fragment]] = (
-            _fragments_sort_by_charge(frags))
+            _group_by_charge_sign(frags))
 
         plot_ms2_prediction(fragments=frags_sorted['positive'], ax=axs[1], **kwargs)
         axs[1].set_title('Positive fragments')
@@ -627,7 +627,7 @@ def predict_ms2(
     """Predict characteristic fragments for a given molecule with specified adduct type. """
     tree = FragmentTree(mol, adduct_type=adduct_type, **kwargs)
     frags = tree.get_all_fragments()
-    return _fragments_sort_by_charge(frags)['positive']
+    return _group_by_charge_sign(frags)['positive']
 
 
 def predict_losses(
@@ -635,10 +635,10 @@ def predict_losses(
 ):
     tree = FragmentTree(mol, adduct_type=adduct_type, **kwargs)
     frags = tree.get_all_fragments()
-    return _fragments_sort_by_charge(frags)['neutral']
+    return _group_by_charge_sign(frags)['neutral']
 
 
-    # plt_indices_bond([mol])
+    # plot_mol_with_indices([mol])
     # cleavage_pos = find_cleavage_bonds(mol)
     # split_bond_add_H(mol, 4, 1, plts=True, is_inductive=False)
     # split_bond_add_H(mol, 2, 3, plts=True)
@@ -660,7 +660,7 @@ def predict_losses(
     # m_pos = [ExactMolWt(frag) for frag in pos]
     # m_neut = [ExactMolWt(frag) for frag in neut]
 
-    # mplt_mol(neut[0])
+    # plot_mol(neut[0])
 
     # fig, axs = plot_ms2_prediction(mol, ms)
     # fig.suptitle(f'MS2 prediction for {name}\n({f}, {M=:.4f})')
