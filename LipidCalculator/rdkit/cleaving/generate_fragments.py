@@ -11,7 +11,7 @@ from rdkit.Chem.Descriptors import ExactMolWt
 from rdkit.Chem.rdmolops import SanitizeMol
 
 from LipidCalculator import CompoundDict
-from LipidCalculator.adduct import get_mol_with_adduct, find_available_bond_locations_for_adduct, \
+from LipidCalculator.adduct.util import get_mol_with_adduct, find_available_bond_locations_for_adduct, \
     steal_pos_charge_from_adduct
 
 from LipidCalculator.rdkit.cleaving.alpha_cleavage import find_alpha_cleavage_positions, get_alpha_cleaved
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 DEBUG_SPLITTING = False
 DEBUG_IONS = False
-DEBUG_CHARGE_MOVEMENT = True
+DEBUG_CHARGE_MOVEMENT = False
 
 CLEAVAGE_TYPES = ['SIGMA', 'INDUCTIVE', 'ALPHA']
 CleavageType: type = Literal[*CLEAVAGE_TYPES]

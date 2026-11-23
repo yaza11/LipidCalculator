@@ -65,7 +65,7 @@ def add_indices(mol: Mol):
 
 
 def mol_from_str(mol: str) -> Mol:
-    if mol.startswith('InChi'):
+    if mol.startswith('InChI='):
         mol = Chem.MolFromInchi(mol)
     else:
         mol = Chem.MolFromSmiles(mol)

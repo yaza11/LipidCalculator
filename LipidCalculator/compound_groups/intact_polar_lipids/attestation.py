@@ -230,6 +230,31 @@ class AttestedRules(Rules):
     def with_chain_mode(self, chain_mode: str | None) -> 'Rules':
         raise NotImplementedError('the attestation is made for one chain mode, build one for the other mode')
 
+    def contains(self, lipid) -> bool:
+        """Whether the lipid is in the attested (or relaxed) tree: its path (path_of) replayed step by step.
+        Rules.contains cannot be used: its steps keep the chains of the lipid, the attestation has sum compositions"""
+        path = path_of(self, lipid)
+        if isinstance(path, str):
+            return False
+        core, heads, chains, mods = path
+        heads, chains = list(heads), list(chains)
+        a = Assembly()
+        while (options := self.options(a)) is not None:
+            if options.kind == 'core':
+                value = core
+            elif options.kind == 'head':
+                value = heads.pop(0) if heads else END
+            elif options.kind == 'modifications':
+                value = mods
+            elif chains:  # sum, presets or one chain site
+                value = chains.pop(0)
+            else:
+                return False
+            if value not in options:
+                return False
+            a = self.add(a, options, value)
+        return not heads and not chains and a.modifications == mods and self.allowed(a)
+
     # --- structure: as many head groups as attested, chain steps for attested template chains ---
     def n_head_sites(self, core: str) -> int:
         return super().n_head_sites(core) if 'heads' in self.relax else cores()[core].n_head_sites

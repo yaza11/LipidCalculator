@@ -461,7 +461,7 @@ def direct_predict_d13C(formula, iso_pattern: IsotopePattern | tuple, d2H: float
     nN = parsed.get('N', 0)
 
     if isinstance(iso_pattern, IsotopePattern):
-        I0, I1 = iso_pattern.intensities[:1]
+        I0, I1 = iso_pattern.intensities[:2]
     else:
         assert len(iso_pattern) == 2
         I0, I1 = iso_pattern
