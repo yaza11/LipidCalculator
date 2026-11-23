@@ -2,3 +2,4 @@ recursive-include LipidCalculator *.txt
 recursive-include LipidCalculator *.csv
 recursive-include LipidCalculator *.json
 recursive-include LipidCalculator *.html
+recursive-include LipidCalculator *.gz

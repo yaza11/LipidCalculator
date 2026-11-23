@@ -1,0 +1,534 @@
+<!doctype html>
+<!--
+Template of the explorer page (written by LipidCalculator/explorer/page.py). Placeholders:
+  __DATA__        JSON {assembly: tree, pieces: tree, summary: {...}} (tree.py, Node.to_dict)
+  __RDKIT_JS__    URL of RDKit_minimal.js
+  __RDKIT_WASM__  URL of RDKit_minimal.wasm
+  __D3_JS__       URL of d3.min.js (graph of the assembly tree; without it the assembly tree is shown as a list)
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lipid Building Blocks</title>
+<script src="__D3_JS__"></script>
+<style>
+:root {
+  --bg: #f7f6f2; --surface: #ffffff; --ink: #24231f; --muted: #6b6a64; --line: #e2e0d8; --accent: #2a6fd6;
+  --accent-soft: #e6eefb; --rule-bg: #f1efe7;
+  --k-family: #5b5a52; --k-core: #1b9e6f; --k-head: #8a54c9; --k-chains: #c4542a; --k-preset: #b0780a;
+  --k-modification: #a0446b; --k-backbone: #2a78d6; --k-class: #c4542a; --k-archlips: #b0780a;
+  --k-group: #8a897f; --k-site: #2a78d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1b19; --surface: #252522; --ink: #ecebe6; --muted: #a3a29b; --line: #3a3935; --accent: #7aa9f0;
+    --accent-soft: #263349; --rule-bg: #2e2d29; --k-family: #b9b8b0;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1b19; --surface: #252522; --ink: #ecebe6; --muted: #a3a29b; --line: #3a3935; --accent: #7aa9f0;
+  --accent-soft: #263349; --rule-bg: #2e2d29; --k-family: #b9b8b0;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+
+/* header */
+header { display: flex; gap: 12px 20px; align-items: center; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+header .sub { color: var(--muted); font-size: 12.5px; }
+.tabs { display: flex; gap: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+.tabs button { border: 0; background: none; color: var(--muted); font: inherit; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.search { position: relative; flex: 1 1 300px; max-width: 520px; margin-left: auto; }
+.search input { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.search input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.results { position: absolute; top: calc(100% + 4px); left: 0; right: 0; max-height: 60vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.14); display: none; z-index: 5; }
+.results.open { display: block; }
+.results button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 12px; color: var(--ink); font: inherit; cursor: pointer; }
+.results button:hover, .results button.active { background: var(--accent-soft); }
+.results .path { color: var(--muted); font-size: 12px; }
+.results .tab { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
+.results .empty { padding: 8px 12px; color: var(--muted); }
+
+/* layout */
+main { flex: 1; display: grid; grid-template-columns: minmax(300px, 440px) 1fr; min-height: 0; }
+nav { overflow: auto; border-right: 1px solid var(--line); padding: 10px 6px 40px; background: var(--surface); }
+nav ul { list-style: none; margin: 0; padding-left: 16px; }
+nav > ul { padding-left: 0; }
+.row { display: flex; align-items: center; gap: 6px; padding: 2px 6px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.row:hover { background: var(--accent-soft); }
+.row.selected { background: var(--accent); color: #fff; }
+.row.selected .count, .row.selected .site { color: #fff; border-color: rgba(255,255,255,.5); }
+.toggle { width: 14px; color: var(--muted); flex: none; text-align: center; font-size: 11px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.site { font: 11px/1.3 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; flex: none; }
+.label { overflow: hidden; text-overflow: ellipsis; }
+.count { color: var(--muted); font-size: 12px; margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
+section { overflow: auto; padding: 22px 32px 60px; }
+/* assembly tree as a graph: graph and details side by side */
+.graph { display: none; position: relative; overflow: hidden; border-right: 1px solid var(--line); background: var(--bg); min-height: 0; }
+main.graph-on { grid-template-columns: minmax(0, 1fr) minmax(320px, 480px); }
+main.graph-on nav { display: none; }
+main.graph-on .graph { display: block; }
+main.graph-on section { padding: 20px 22px 60px; }
+main.graph-on .cards { grid-template-columns: 1fr; }
+.graph svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.graph svg:active { cursor: grabbing; }
+.graph .link { fill: none; stroke: var(--muted); stroke-opacity: .35; }
+.graph .node { cursor: pointer; }
+.graph .node .card-bg { fill: var(--surface); stroke: var(--line); }
+.graph .node:hover .card-bg { stroke: var(--accent); }
+.graph .node.selected .card-bg { stroke: var(--accent); stroke-width: 2.5; fill: var(--accent-soft); }
+.graph .node .g-site { font: 10.5px ui-monospace, "Cascadia Mono", Consolas, monospace; fill: var(--muted); }
+.graph .node .g-label { font-size: 13px; fill: var(--ink); }
+.graph .node .g-count { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.graph .node .g-toggle { fill: var(--surface); stroke: var(--muted); }
+.graph .node .g-toggle-text { font-size: 12px; fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.graph-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+.graph-tools button { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 7px; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.graph-tools button:hover { border-color: var(--accent); color: var(--accent); }
+.graph .legend { position: absolute; top: 8px; left: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; margin: 0; }
+.graph-hint { position: absolute; bottom: 8px; left: 10px; color: var(--muted); font-size: 12px; }
+
+/* detail */
+.steps { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; margin-bottom: 16px; }
+.step { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 5px 10px; cursor: pointer; max-width: 240px; }
+.step:hover { border-color: var(--accent); }
+.step.current { border-color: var(--accent); background: var(--accent-soft); cursor: default; }
+.step .s { font: 11px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); }
+.step .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arrow { align-self: center; color: var(--muted); padding: 0 6px; }
+.crumbs { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.crumbs a { color: var(--muted); text-decoration: none; cursor: pointer; }
+.crumbs a:hover { color: var(--accent); }
+h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; word-break: break-word; }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.badge { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; }
+.rule { background: var(--rule-bg); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; padding: 10px 14px; margin: 0 0 14px; max-width: 90ch; }
+.rule .t { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 2px; }
+.info { color: var(--muted); max-width: 80ch; margin: 0 0 18px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; align-items: start; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.card h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+table { border-collapse: collapse; width: 100%; }
+td { padding: 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+td:first-child { color: var(--muted); width: 36%; padding-right: 10px; }
+tr:last-child td { border-bottom: 0; }
+code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; word-break: break-all; }
+.mol { background: #fff; border-radius: 8px; min-height: 120px; display: flex; align-items: center; justify-content: center; color: #6b6a64; font-size: 12px; overflow: hidden; margin-top: 10px; }
+.mol svg { max-width: 100%; height: auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 99px; padding: 2px 10px; font: inherit; font-size: 13px; }
+button.chip { cursor: pointer; }
+button.chip:hover { border-color: var(--accent); color: var(--accent); }
+.chip .n { color: var(--muted); font-size: 11.5px; margin-left: 4px; }
+.legend { display: flex; gap: 6px 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; padding: 4px 8px 10px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+@media (max-width: 760px) {
+  body { display: block; }
+  main { grid-template-columns: 1fr; }
+  nav { max-height: 45vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  main.graph-on { grid-template-columns: 1fr; }
+  main.graph-on .graph { height: 60vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  section { padding: 18px 16px 40px; }
+  header { padding: 12px 16px; }
+  .search { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Lipid Building Blocks</h1><div class="sub" id="summary"></div></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="assembly">Assembly rules</button>
+    <button role="tab" data-tab="pieces">Pieces &amp; names</button>
+  </div>
+  <div class="search">
+    <input id="q" type="search" placeholder="Search, e.g. PC, GDGT-2a, Crenarchaeol, phytanyl, cp7" autocomplete="off">
+    <div class="results" id="results"></div>
+  </div>
+</header>
+<main id="main">
+  <nav>
+    <div class="legend" id="legend"></div>
+    <ul id="tree-assembly"></ul>
+    <ul id="tree-pieces"></ul>
+  </nav>
+  <div class="graph" id="graph">
+    <div class="legend" id="graph-legend"></div>
+    <div class="graph-tools">
+      <button id="g-fit" title="show the whole graph">Fit</button>
+      <button id="g-expand" title="expand all nodes">Expand all</button>
+      <button id="g-collapse" title="collapse to the families">Collapse</button>
+    </div>
+    <div class="graph-hint">click a node to open it · drag to pan · scroll to zoom</div>
+  </div>
+  <section id="detail"></section>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const TABS = {
+  assembly: {title: 'Assembly rules', legend: ['family', 'core', 'head', 'chains', 'preset', 'modification']},
+  pieces: {title: 'Pieces & names', legend: ['backbone', 'core', 'class', 'head group', 'archlips core']},
+};
+const KIND_COLORS = {family: 'k-family', core: 'k-core', head: 'k-head', chains: 'k-chains', preset: 'k-preset',
+  modification: 'k-modification', root: 'k-group', group: 'k-group', backbone: 'k-backbone', site: 'k-site',
+  variant: 'k-site', 'core type': 'k-core', class: 'k-class', 'head group': 'k-head', 'archlips core': 'k-archlips'};
+const color = node => `var(--${KIND_COLORS[node.kind] || 'k-group'})`;
+// the site a step of the assembly tree fills (head 1, sn1, chains, ...), '' for other nodes
+const siteOf = n => n.site && n.tab === 'assembly' && n.kind !== 'family' ? n.site : '';
+const withSite = n => (siteOf(n) ? siteOf(n) + ': ' : '') + n.label;
+const fmt = n => n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + 'k' : n.toLocaleString('en');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+// ---------- index ----------
+const nodes = [];  // all nodes of both trees, id = index
+for (const tab of Object.keys(TABS)) {
+  (function index(node, parent) {
+    node.id = nodes.length; node.parent = parent; node.tab = tab; nodes.push(node);
+    (node.children || []).forEach(c => index(c, node));
+  })(DATA[tab], null);
+}
+const pieceByLabel = new Map();
+nodes.filter(n => n.tab === 'pieces').forEach(n => { const k = n.label.toLowerCase(); if (!pieceByLabel.has(k)) pieceByLabel.set(k, n); });
+const path = node => { const out = []; for (let n = node; n; n = n.parent) out.unshift(n); return out; };
+function texts(node) {
+  return [node.label, node.spec, node.rule, ...(node.values || []), ...Object.values(node.names || {}),
+    ...Object.values((node.example || {}).names || {})].filter(Boolean);
+}
+const searchIndex = nodes.map(n => texts(n).map(t => t.toLowerCase()));
+document.getElementById('summary').textContent = DATA.summary;
+
+// ---------- trees ----------
+const rows = new Map();
+function rowFor(child) {
+  const row = el('div', 'row');
+  const n = (child.children || []).length;
+  row.append(el('span', 'toggle', n ? '▸' : ''));
+  const dot = el('span', 'dot'); dot.style.background = color(child); row.append(dot);
+  if (siteOf(child)) row.append(el('span', 'site', siteOf(child)));
+  row.append(el('span', 'label', child.label));
+  if (child.count) row.append(el('span', 'count', fmt(child.count)));
+  row.title = child.tab === 'assembly' && child.count ? `${child.count.toLocaleString('en')} lipids` : child.label;
+  row.addEventListener('click', () => { select(child); if (n) toggle(child); });
+  return row;
+}
+function renderChildren(node, ul) {
+  for (const child of node.children || []) {
+    const li = el('li');
+    const row = rowFor(child);
+    li.append(row); ul.append(li);
+    rows.set(child.id, {row, li, open: false, ul: null});
+  }
+}
+function toggle(node, open) {
+  const r = rows.get(node.id);
+  if (!r || !(node.children || []).length) return;
+  const target = open === undefined ? !r.open : open;
+  if (target && !r.ul) { r.ul = el('ul'); renderChildren(node, r.ul); r.li.append(r.ul); }
+  if (r.ul) r.ul.style.display = target ? '' : 'none';
+  r.open = target;
+  r.row.querySelector('.toggle').textContent = target ? '▾' : '▸';
+}
+for (const tab of Object.keys(TABS)) renderChildren(DATA[tab], document.getElementById('tree-' + tab));
+
+let currentTab = null;
+function fillLegend(target, tab) {
+  target.innerHTML = '';
+  TABS[tab].legend.forEach(kind => {
+    const s = el('span'); const d = el('span', 'dot'); d.style.background = color({kind}); s.append(d, kind); target.append(s);
+  });
+}
+function showTab(tab) {
+  if (tab === currentTab) return;
+  currentTab = tab;
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+  for (const t of Object.keys(TABS)) document.getElementById('tree-' + t).style.display = t === tab ? '' : 'none';
+  fillLegend(document.getElementById('legend'), tab);
+  // the assembly tree as a graph (if d3 is available), the pieces as a list
+  document.getElementById('main').classList.toggle('graph-on', tab === 'assembly' && graph !== null);
+  if (tab === 'assembly' && graph) graph.resize();
+}
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.tab !== currentTab) select(DATA[b.dataset.tab]);
+}));
+
+// ---------- assembly graph ----------
+// node-link tree of the assembly (d3.tree), left to right: families, cores, head groups, chains, modifications
+const graph = typeof d3 === 'undefined' ? null : (() => {
+  const W = 210, H = 46, DX = 60, DY = 270;  // card size, distance between rows and columns
+  const box = document.getElementById('graph');
+  fillLegend(document.getElementById('graph-legend'), 'assembly');
+  const svg = d3.select(box).insert('svg', ':first-child');
+  const layer = svg.append('g');
+  const linkLayer = layer.append('g'), nodeLayer = layer.append('g');
+  const zoom = d3.zoom().scaleExtent([0.08, 2.5]).on('zoom', e => layer.attr('transform', e.transform));
+  svg.call(zoom).on('dblclick.zoom', null);
+  const open = new Set([DATA.assembly.id, ...(DATA.assembly.children || []).map(c => c.id)]);
+  const maxCount = DATA.assembly.count || 1;
+  // link width grows with the lipids below the target
+  const width = n => 1.2 + 7 * Math.log(1 + (n.data.count || 0)) / Math.log(1 + maxCount);
+  const truncate = (text, n) => text.length > n ? text.slice(0, n - 1) + '\u2026' : text;
+  const link = d3.linkHorizontal().x(p => p[0]).y(p => p[1]);
+  let laid = null;
+
+  function update(animate = true) {
+    const root = d3.hierarchy(DATA.assembly, d => open.has(d.id) ? d.children : null);
+    d3.tree().nodeSize([DX, DY]).separation((a, b) => a.parent === b.parent ? 1 : 1.25)(root);
+    laid = new Map(root.descendants().map(n => [n.data.id, n]));
+    const duration = animate ? 250 : 0;
+    linkLayer.selectAll('path').data(root.links(), l => l.target.data.id).join(
+      enter => enter.append('path').attr('class', 'link')
+        .attr('d', l => link({source: [l.source.y + W, l.source.x], target: [l.source.y + W, l.source.x]})),
+      upd => upd, exit => exit.remove()
+    ).attr('stroke-width', l => width(l.target))
+      .transition().duration(duration)
+      .attr('d', l => link({source: [l.source.y + W, l.source.x], target: [l.target.y, l.target.x]}));
+    const nodeSel = nodeLayer.selectAll('g.node').data(root.descendants(), n => n.data.id).join(enter => {
+      const g = enter.append('g').attr('class', 'node')
+        .attr('transform', n => 'translate(' + (n.parent ? n.parent.y : n.y) + ',' + (n.parent ? n.parent.x : n.x) + ')');
+      g.append('title').text(n => withSite(n.data) + (n.data.count ? ' (' + n.data.count.toLocaleString('en') + ' lipids)' : ''));
+      g.append('rect').attr('class', 'card-bg').attr('y', -H / 2).attr('width', W).attr('height', H).attr('rx', 8);
+      g.append('rect').attr('y', -H / 2).attr('width', 5).attr('height', H).attr('rx', 2).style('fill', n => color(n.data));
+      g.append('text').attr('class', 'g-site').attr('x', 12).attr('y', -6)
+        .text(n => truncate(n.data.kind === 'family' || n.data.kind === 'root' ? n.data.kind : (n.data.site || n.data.kind), 22));
+      g.append('text').attr('class', 'g-count').attr('x', W - 12).attr('y', -6).attr('text-anchor', 'end')
+        .text(n => n.data.count ? fmt(n.data.count) : '');
+      g.append('text').attr('class', 'g-label').attr('x', 12).attr('y', 13).text(n => truncate(n.data.label, 27));
+      const tog = g.filter(n => (n.data.children || []).length).append('g');
+      tog.append('circle').attr('class', 'g-toggle').attr('cx', W).attr('r', 8);
+      tog.append('text').attr('class', 'g-toggle-text').attr('x', W);
+      g.on('click', (e, n) => {
+        if ((n.data.children || []).length) {
+          if (open.has(n.data.id)) open.delete(n.data.id); else open.add(n.data.id);
+        }
+        select(n.data, false, true);
+      });
+      return g;
+    }, upd => upd, exit => exit.remove());
+    nodeSel.classed('selected', n => n.data.id === selected);
+    nodeSel.select('.g-toggle-text').text(n => open.has(n.data.id) ? '\u2212' : '+');
+    nodeSel.transition().duration(duration).attr('transform', n => 'translate(' + n.y + ',' + n.x + ')');
+  }
+
+  function fit() {
+    if (!laid) return;
+    const ns = [...laid.values()];
+    const x0 = d3.min(ns, n => n.x) - H, x1 = d3.max(ns, n => n.x) + H;
+    const y0 = d3.min(ns, n => n.y) - 20, y1 = d3.max(ns, n => n.y) + W + 30;
+    const r = box.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const k = Math.min(1.1, 0.95 * Math.min(r.width / (y1 - y0), r.height / (x1 - x0)));
+    svg.transition().duration(300).call(zoom.transform,
+      d3.zoomIdentity.translate(r.width / 2, r.height / 2).scale(k).translate(-(y0 + y1) / 2, -(x0 + x1) / 2));
+  }
+
+  function center(node) {
+    const n = laid && laid.get(node.id);
+    const r = box.getBoundingClientRect();
+    if (!n || !r.width) return;
+    const k = Math.max(d3.zoomTransform(svg.node()).k, 0.6);
+    svg.transition().duration(350).call(zoom.transform,
+      d3.zoomIdentity.translate(r.width / 2, r.height / 2).scale(k).translate(-(n.y + W / 2), -n.x));
+  }
+
+  document.getElementById('g-fit').onclick = fit;
+  document.getElementById('g-expand').onclick = () => {
+    nodes.filter(n => n.tab === 'assembly' && (n.children || []).length).forEach(n => open.add(n.id));
+    update(); fit();
+  };
+  document.getElementById('g-collapse').onclick = () => {
+    open.clear(); open.add(DATA.assembly.id); update(); fit();
+  };
+  let first = true;
+  return {
+    // show a node: open its ancestors, mark it, center it if asked (search, chips; not when clicked in the graph)
+    reveal(node, centerIt) {
+      path(node).slice(0, -1).forEach(a => open.add(a.id));
+      update(!first);
+      if (first) { first = false; fit(); if (node.parent) center(node); }
+      else if (centerIt) center(node);
+    },
+    // redraw (after a click in the graph or when the tab is shown)
+    resize() { update(!first); },
+  };
+})();
+
+// ---------- molecules ----------
+let rdkit = null;
+const pending = [];
+function draw(target, smiles) {
+  if (!rdkit) { target.textContent = 'loading structure…'; pending.push([target, smiles]); return; }
+  let mol = null;
+  try {
+    mol = rdkit.get_mol(smiles);
+    if (mol && smiles.length > 120) { try { mol.set_new_coords(true); } catch (e) {} }  // CoordGen for macrocycles
+    target.innerHTML = mol ? mol.get_svg(520, 300) : 'structure cannot be drawn';
+  } catch (e) { target.textContent = 'structure cannot be drawn'; }
+  finally { if (mol) mol.delete(); }
+}
+const script = document.createElement('script');
+script.src = '__RDKIT_JS__';
+script.onload = () => initRDKitModule({locateFile: () => '__RDKIT_WASM__'}).then(m => {
+  rdkit = m; pending.splice(0).forEach(([t, s]) => draw(t, s));
+});
+script.onerror = () => pending.splice(0).forEach(([t]) => t.textContent = 'structures need an internet connection (RDKit.js)');
+document.head.append(script);
+function molDiv(smiles) { const d = el('div', 'mol'); draw(d, smiles); return d; }
+
+// ---------- detail ----------
+const detail = document.getElementById('detail');
+let selected = null;
+function table(obj) {
+  const t = el('table');
+  for (const [k, v] of Object.entries(obj)) {
+    const tr = t.insertRow();
+    tr.insertCell().textContent = k;
+    tr.insertCell().append(el('code', null, v));
+  }
+  return t;
+}
+function card(title, ...content) {
+  const c = el('div', 'card'); c.append(el('h3', null, title));
+  content.forEach(x => x && c.append(x));
+  return c;
+}
+function stepChain(node) {
+  // the pieces added so far: core -> head groups -> chains -> modifications
+  const box = el('div', 'steps');
+  path(node).filter(a => a.parent && a.kind !== 'family').forEach((a, i) => {
+    if (i) box.append(el('span', 'arrow', '→'));
+    const s = el('div', 'step' + (a === node ? ' current' : ''));
+    s.append(el('div', 's', a.site || a.kind), el('div', 'v', a.label));
+    s.title = a.label;
+    if (a !== node) s.onclick = () => select(a, true);
+    box.append(s);
+  });
+  return box.childNodes.length ? box : null;
+}
+function valueChips(node) {
+  const box = el('div', 'chips');
+  node.values.slice(0, 400).forEach(v => {
+    const target = pieceByLabel.get(v.toLowerCase());
+    const chip = el(target ? 'button' : 'span', 'chip', v);
+    if (target) { chip.title = 'show in Pieces & names'; chip.onclick = () => select(target, true); }
+    box.append(chip);
+  });
+  return box;
+}
+function childChips(node) {
+  const box = el('div', 'chips');
+  node.children.slice(0, 300).forEach(c => {
+    const b = el('button', 'chip', withSite(c));
+    b.style.borderLeft = `4px solid ${color(c)}`;
+    if (c.count) b.append(el('span', 'n', fmt(c.count)));
+    b.onclick = () => select(c, true);
+    box.append(b);
+  });
+  return box;
+}
+
+function select(node, scroll, fromGraph) {
+  showTab(node.tab);
+  if (selected !== null && rows.get(selected)) rows.get(selected).row.classList.remove('selected');
+  selected = node.id;
+  const p = path(node);
+  if (node.tab === 'assembly' && graph) {
+    if (fromGraph) graph.resize(); else graph.reveal(node, scroll);
+  } else {
+    p.slice(1, -1).forEach(a => toggle(a, true));
+    const r = rows.get(node.id);
+    if (r) { r.row.classList.add('selected'); if (scroll) r.row.scrollIntoView({block: 'nearest'}); }
+  }
+  history.replaceState(null, '', '#' + node.id);
+
+  detail.innerHTML = '';
+  const crumbs = el('div', 'crumbs');
+  p.slice(0, -1).forEach(a => { const l = el('a', null, a.label); l.onclick = () => select(a, true); crumbs.append(l, ' › '); });
+  detail.append(crumbs);
+  if (node.tab === 'assembly') { const s = stepChain(node); if (s) detail.append(s); }
+  detail.append(el('h2', null, node.label));
+  const badges = el('div', 'badges');
+  const kind = el('span', 'badge', node.kind); kind.style.borderColor = color(node); badges.append(kind);
+  if (siteOf(node)) badges.append(el('span', 'badge', 'site: ' + siteOf(node)));
+  if (node.count && node.tab === 'assembly') badges.append(el('span', 'badge', node.count.toLocaleString('en') + ' lipids'));
+  detail.append(badges);
+  if (node.rule) {
+    const rule = el('div', 'rule');
+    rule.append(el('div', 't', node.kind === 'family' ? 'rules of the family' : 'rule of this step'), el('div', null, node.rule));
+    detail.append(rule);
+  }
+  if (node.info) detail.append(el('p', 'info', node.info));
+
+  const cards = el('div', 'cards');
+  if (node.values && node.values.length) cards.append(card(`values (${node.values.length})`, valueChips(node)));
+  const names = Object.assign({}, node.names || {});
+  if (node.spec) names['spec (built from isoprene units)'] = node.spec;
+  if (Object.keys(names).length) cards.append(card('names', table(names)));
+  if (node.smiles) {
+    const c = el('code', null, node.smiles); c.style.display = 'block'; c.style.marginTop = '8px';
+    cards.append(card('structure', molDiv(node.smiles), c));
+  }
+  if (node.example) cards.append(card(node.tab === 'assembly' ? 'first lipid below this node' : 'example lipid',
+    table(node.example.names), molDiv(node.example.smiles)));
+  if ((node.children || []).length) {
+    const title = node.tab === 'assembly' ? `next step (${node.children.length} branch${node.children.length > 1 ? 'es' : ''})` : `contains (${node.children.length})`;
+    cards.append(card(title, childChips(node)));
+  }
+  detail.append(cards);
+}
+
+// ---------- search ----------
+const q = document.getElementById('q'), results = document.getElementById('results');
+let hits = [], active = 0;
+function search(text) {
+  const t = text.trim().toLowerCase();
+  if (!t) return [];
+  const scored = [];
+  searchIndex.forEach((entries, i) => {
+    let best = 0;
+    for (const e of entries) {
+      if (e === t) { best = 3; break; }
+      if (e.startsWith(t)) best = Math.max(best, 2);
+      else if (e.includes(t)) best = Math.max(best, 1);
+    }
+    if (best) scored.push([best + (nodes[i].tab === currentTab ? 0.5 : 0), nodes[i]]);
+  });
+  // a full lipid name (e.g. "PC 34:1") also finds its class
+  const first = t.split(/\s+/)[0];
+  if (first !== t) nodes.forEach(n => { if (n.kind === 'class' && n.label.toLowerCase() === first) scored.push([3, n]); });
+  scored.sort((a, b) => b[0] - a[0] || a[1].label.length - b[1].label.length);
+  const seen = new Set();
+  return scored.filter(([, n]) => !seen.has(n.id) && seen.add(n.id)).slice(0, 60).map(([, n]) => n);
+}
+function showResults() {
+  results.innerHTML = '';
+  if (!q.value.trim()) { results.classList.remove('open'); return; }
+  if (!hits.length) results.append(el('div', 'empty', 'nothing found'));
+  hits.forEach((n, i) => {
+    const b = el('button', i === active ? 'active' : '');
+    const name = el('div'); name.append(el('span', 'tab', TABS[n.tab].title), withSite(n));
+    b.append(name, el('div', 'path', path(n).slice(1, -1).map(a => a.label).join(' › ')));
+    b.onmousedown = e => { e.preventDefault(); choose(n); };
+    results.append(b);
+  });
+  results.classList.add('open');
+}
+function choose(n) { select(n, true); results.classList.remove('open'); q.blur(); }
+q.addEventListener('input', () => { hits = search(q.value); active = 0; showResults(); });
+q.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown') { active = Math.min(active + 1, hits.length - 1); showResults(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { active = Math.max(active - 1, 0); showResults(); e.preventDefault(); }
+  if (e.key === 'Enter' && hits[active]) choose(hits[active]);
+  if (e.key === 'Escape') results.classList.remove('open');
+});
+q.addEventListener('blur', () => results.classList.remove('open'));
+q.addEventListener('focus', () => { if (q.value.trim()) showResults(); });
+
+select(nodes[parseInt(location.hash.slice(1))] || DATA.assembly, true);
+</script>
+</body>
+</html>

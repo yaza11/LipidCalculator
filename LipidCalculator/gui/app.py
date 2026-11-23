@@ -3,10 +3,10 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import Callable
 
-from LipidCalculator.gui.adduct_gui import AdductCalculatorFrame
-from LipidCalculator.gui.formula_gui import FormulaGeneratorFrame
-from LipidCalculator.gui.ipl_gui import IPLBuilderFrame
-from LipidCalculator.gui.isotope_gui import IsotopePatternFrame
+from LipidCalculator.gui.adduct import AdductCalculatorFrame
+from LipidCalculator.gui.formula import FormulaGeneratorFrame
+from LipidCalculator.gui.ipl import IPLBuilderFrame
+from LipidCalculator.gui.isotope import IsotopePatternFrame
 
 
 class LipidCalculatorApp(tk.Tk):

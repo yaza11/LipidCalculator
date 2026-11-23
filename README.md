@@ -13,9 +13,9 @@ pip install git+https://github.com/yaza11/LipidCalculator.git
 Requires Python ≥ 3.11. The main dependencies (RDKit, NumPy, SciPy, pandas, IsoSpecPy, pygoslin, ...) are installed
 automatically; see [requirements.txt](requirements.txt) for the pinned versions. Some features need extras:
 
-- the reference library in `create_atlas.py` uses
+- the reference library of the atlas (`databases/atlas.py`) uses
   [msIO](https://github.com/yaza11/msIO): `pip install git+https://github.com/yaza11/msIO.git`
-- the formula table (`formulae_generation/create_database.py`) uses DuckDB
+- the formula table (`formulas/table/build_database.py`) uses DuckDB
 - LIPID MAPS annotations need the SDF of the [LIPID MAPS Structure Database](https://www.lipidmaps.org/databases/lmsd/download)
   (free account required)
 
@@ -48,7 +48,7 @@ ion_table(['C6H12O6'], ['[M+H]+', '[M+Na]+'])
 ### Isotope patterns
 
 ```python
-from LipidCalculator.isotopes.isotope_pattern import IsotopePattern
+from LipidCalculator.isotopes.pattern import IsotopePattern
 
 pattern = IsotopePattern.from_formula('C42H82NO8P', adduct='[M+H]+',
                                       mass_resolution=100_000, merge_method='weighted_average')
@@ -56,13 +56,13 @@ pattern.as_dataframe()
 pattern.plot()
 ```
 
-Measured patterns can be scored against candidates (`isotopes/isotope_score.py`, SIRIUS likelihood) or fitted for
+Measured patterns can be scored against candidates (`isotopes/score.py`, SIRIUS likelihood) or fitted for
 isotope ratios / δ values (`IsoPatternFit`).
 
 ### Sum formulas from a mass
 
 ```python
-from LipidCalculator.formulae_generation.from_mass_milp import get_formulas_default_constraints
+from LipidCalculator.formulas.milp import get_formulas_default_constraints
 
 get_formulas_default_constraints(759.5778, mass_tolerance_ppm=3, elements=['C', 'H', 'N', 'O', 'P'],
                                  n_formulas_max=5, exclusive_elements=[])
@@ -71,10 +71,10 @@ get_formulas_default_constraints(759.5778, mass_tolerance_ppm=3, elements=['C', 
 # ...
 ```
 
-- `from_mass_milp.py`: the k best formulas by mass error (MILP, with Seven Golden Rules constraints)
-- `from_mass_tree.py`: exact enumeration of all formulas within a tolerance
-- `joint_milp.py`: formulas of a precursor and its MS2 fragments that are consistent with each other
-- `create_list.py` / `create_database.py` / `query_database.py`: precomputed, filterable formula table (DuckDB)
+- `formulas/milp.py`: the k best formulas by mass error (MILP, with Seven Golden Rules constraints)
+- `formulas/enumeration.py`: exact enumeration of all formulas within a tolerance
+- `formulas/precursor_fragments.py`: formulas of a precursor and its MS2 fragments that are consistent with each other
+- `formulas/table/`: precomputed, filterable formula table (DuckDB): `build_list.py`, `build_database.py`, `query.py`
 
 ## GUI
 
@@ -84,7 +84,7 @@ python -m LipidCalculator.gui    # equivalent
 ```
 
 The tkinter app combines the IPL builder, adduct calculator, formula generator and isotope-pattern tool in tabs. Single
-tools can be started on their own, e.g. `python -m LipidCalculator.gui.isotope_gui`.
+tools can be started on their own, e.g. `python -m LipidCalculator.gui.isotope`.
 
 ## Lipid nomenclature
 
@@ -106,60 +106,67 @@ See [nomenclature/names.py](LipidCalculator/nomenclature/names.py) and the modul
 ### Building blocks
 
 - **Pieces** (head groups, cores/backbones, quinones, carotenoids, ...) are defined in
-  [compound_groups/package.json](LipidCalculator/compound_groups/package.json) with their abbreviations and SMILES.
+  [structures/data/pieces.json](LipidCalculator/structures/data/pieces.json) with their abbreviations and SMILES.
 - **Fatty chains** use `C<carbons>:<double bonds>` with optional hydroxyl groups, e.g. `C18:1;(2OH)`
-  ([chains.py](LipidCalculator/compound_groups/intact_polar_lipids/chains.py)).
+  ([chains.py](LipidCalculator/structures/chains.py)).
 - **Isoprenoid cores** (tetraethers, diethers, hydrocarbons) are built from isoprene units, e.g. `GDGT(40:0_40:0(2cp))`,
-  `AR(20:0_25:0)` ([isoprenoid_blocks.py](LipidCalculator/compound_groups/intact_polar_lipids/isoprenoid_blocks.py));
+  `AR(20:0_25:0)` ([isoprenoid/cores.py](LipidCalculator/structures/isoprenoid/cores.py));
   the ArchLips cores are available under their ArchLips names.
 - **Structure knowledge levels**: a name such as `PC 34:1` defines counts but not every position. The builder places
-  the rest by rule, and [levels.py](LipidCalculator/nomenclature/levels.py) records which aspects are defined by the name
-  and at which level two structures should be compared.
+  the rest by rule, and [comparison_levels.py](LipidCalculator/structures/comparison_levels.py) records which aspects
+  are defined by the name and at which level two structures should be compared.
 
 Browse all building blocks, their names and the assembly rules in the interactive explorer
-([lipid_building_blocks.html](LipidCalculator/nomenclature/lipid_building_blocks.html)); regenerate it with
+([lipid_building_blocks.html](LipidCalculator/explorer/lipid_building_blocks.html)); regenerate it with
 
 ```bash
-python -m LipidCalculator.nomenclature.explorer lipid_building_blocks.html
+python -m LipidCalculator.explorer.page lipid_building_blocks.html
 ```
 
 ## Lipid atlas
 
-[create_atlas.py](LipidCalculator/compound_groups/intact_polar_lipids/create_atlas.py) builds an SQLite database of all
-lipids that can be assembled, with names in every convention, formula, mass, DBE, aromaticity index, Kendrick mass
+[databases/atlas.py](LipidCalculator/databases/atlas.py) builds an SQLite database of all lipids that can be
+assembled, with names in every convention, formula, mass, DBE, aromaticity index, Kendrick mass
 defect, SMILES, InChI/InChIKey, and matches in reference libraries (ArchLips, MS-DIAL, LIPID MAPS).
 
 Which combinations are generated is controlled by the assembly rules
-([assembly.py](LipidCalculator/compound_groups/intact_polar_lipids/assembly.py),
-[assembly_rules.json](LipidCalculator/compound_groups/intact_polar_lipids/assembly_rules.json)) and optionally restricted
+([assembly.py](LipidCalculator/structures/assembly.py),
+[assembly_rules.json](LipidCalculator/structures/data/assembly_rules.json)) and optionally restricted
 to combinations attested in reference data
-([attestation.py](LipidCalculator/compound_groups/intact_polar_lipids/attestation.py)):
+([attestation.py](LipidCalculator/structures/attestation.py)):
 
 ```bash
 # all combinations allowed by the rules
-python -m LipidCalculator.compound_groups.intact_polar_lipids.create_atlas atlas.db
+python -m LipidCalculator.databases.atlas atlas.db
 
 # strict: only combinations attested in reference lipids
-python -m LipidCalculator.compound_groups.intact_polar_lipids.create_atlas atlas.db --attested
+python -m LipidCalculator.databases.atlas atlas.db --attested
 
 # relaxed: attested combinations, but chains and modifications from the rules
-python -m LipidCalculator.compound_groups.intact_polar_lipids.create_atlas atlas.db --attested --relax chains modifications
+python -m LipidCalculator.databases.atlas atlas.db --attested --relax chains modifications
 ```
 
 Run with `--help` for all options (reference library, LMSD path, number of workers, ...).
 
 ## Package overview
 
-| Module | Content |
+Layers from bottom to top: chemistry ← structures ← nomenclature ← databases/analysis/explorer/gui.
+
+| Package | Content |
 |---|---|
-| `adduct/` | ion types (`[M+H]+`, `[2M+Na]+`, `[M-H2O+H]+`, ...) and ion tables |
-| `compound_creation/` | formula and expression parser (`CompoundDict`), Hill formulas |
-| `compound_groups/` | lipid pieces, IPL generation, isoprenoid cores, assembly rules, atlas, Kendrick mass defects, LMSD reader |
-| `formulae_generation/` | sum formulas from (MS1/MS2) masses: MILP, exact enumeration, formula database |
-| `isotopes/` | isotope data, pattern prediction, scoring and δ-value fitting |
-| `nomenclature/` | `Lipid` class, naming conventions, canonicalization, building-block explorer |
-| `rdkit/` | depiction of lipids, fragment prediction (alpha/inductive/sigma cleavage) |
+| `chemistry/` | compositions and the formula/expression parser (`CompoundDict`), adducts (`Adduct`, `ion_table`), element and isotope data, valences, RDKit helpers |
+| `isotopes/` | isotope pattern prediction, isotope score, carbon range from M+1, δ values |
+| `formulas/` | sum formulas from (MS1/MS2) masses: MILP, exact enumeration, precursor + fragments, formula table |
+| `structures/` | building blocks (`data/pieces.json`), backbones, chains, isoprenoid cores, building molecules (`build.py`), the `Lipid` class, equivalent pieces, comparison levels, assembly rules and attestation |
+| `nomenclature/` | naming conventions (`conventions/`: LIPID MAPS, ArchLips, trivial, LipidCalculator names, piece lists, Goslin) and the name registry (`names.py`, `vocabulary.py`) |
+| `ms2/` | MS2 fragment prediction (alpha/inductive/sigma cleavage), adduct placement on molecules |
+| `drawing/` | depiction of lipids, molecule plots |
+| `databases/` | lipid atlas (SQLite), LIPID MAPS Structure Database reader |
+| `analysis/` | Kendrick mass defects |
+| `explorer/` | interactive HTML explorer of the building blocks and assembly rules |
 | `gui/` | tkinter GUI |
+
+Tests are in `tests/` (`pytest`), one-off scripts in `scripts/`, removed code in `attic/`.
 
 ## Data sources
 

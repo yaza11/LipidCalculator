@@ -1,0 +1,90 @@
+{
+  "description": "Rules for assembling lipids from the pieces of pieces.json (see assembly.py). A lipid is assembled in a fixed order: a core, then its head group sites one by one, then its chain sites one by one (or all chain sites at once as a sum composition), then the modifications of the whole core. The family of the core (first one in 'families' whose 'match' fits) decides which pieces may be added next.",
+  "heads": null,
+  "heads_help": "head groups that are combined, null for all of pieces.json (head group aliases are left out, see canonical.py)",
+
+  "chain_rules": {
+    "fatty": {
+      "notation": "fatty",
+      "carbons": [12, 24],
+      "max_double_bonds": 6,
+      "double_bond_limit": "methylene-interrupted",
+      "hydroxy": [0],
+      "help": "acyl and alkyl chains of glycerolipids, N-acyl chains, chains of head groups (Acyl, AHex, ...): carbons including those in the piece, at most (carbons - 4) / 3 double bonds, hydroxyl groups without position"
+    },
+    "sphingoid base": {
+      "notation": "fatty",
+      "carbons": [18, 18],
+      "double_bond_limit": "piece",
+      "hydroxy": [0],
+      "help": "sphingoid bases: the double bonds of the base (e.g. 4E of sphingosine), the others go to the N-acyl chain"
+    },
+    "phytanyl": {
+      "notation": "isoprenoid",
+      "carbons": [20, 25],
+      "double_bond_limit": "isoprene units",
+      "help": "isoprenoid chains of archaeols in steps of one isoprene unit (5 carbons), up to one double bond per unit"
+    },
+    "quinone side chain": {
+      "notation": "isoprene units",
+      "carbons": [1, 14],
+      "double_bond_limit": "isoprene units",
+      "help": "side chains of quinones in isoprene units (e.g. MK(7:7)), up to one double bond per unit"
+    }
+  },
+
+  "families": [
+    {
+      "name": "fatty chain lipids",
+      "help": "cores with fatty chain sites (DAG, AEG, DEG, CER, CAR, CE, sterol esters, ...)",
+      "match": {"chain_sites": true},
+      "category": "chain lipids",
+      "heads": [{"allowed": "all"}],
+      "chains": {"mode": "sum", "rules": {"fatty": "fatty", "sphingoid base": "sphingoid base"}}
+    },
+    {
+      "name": "archaeols",
+      "match": {"core_types": ["AR"]},
+      "category": "archaeols",
+      "heads": [{"allowed": "without chains"}],
+      "chains": {"mode": "sites", "rules": {"single": "phytanyl"}, "order": "non-decreasing",
+                 "order_help": "the chains are written without sn positions (20:0_25:0), so only one order is kept"},
+      "modifications": {"double_bonds": [0], "hydroxy": [0, 1], "methyls": [0]}
+    },
+    {
+      "name": "tetraethers",
+      "help": "GDGTs, BDGTs, PDGTs, GMGTs, GTGTs and the diols GDD, BDD, PDD: the ring patterns of pieces.json (presets) with modifications of the whole core; the unmodified cores also take a second head group",
+      "match": {"core_types": ["GDGT", "BDGT", "PDGT", "GMGT", "GTGT", "GDD", "BDD", "PDD"]},
+      "category": "tetraethers",
+      "heads": [
+        {"allowed": "without chains"},
+        {"allowed": ["1G", "2G", "P", "PG", "PE", "PS", "PGly", "Gly-PG", "MeO", "Sulfo-2Gly", "NAcGly", "NGly",
+                     "GluA", "G-2Gly", "Calditol"],
+         "symmetric_cores": "ordered",
+         "help": "second head groups of the ArchLips library; on symmetric cores (e.g. GDGT0) swapped head groups give the same molecule, so the first one must not come after the second one in this list"}
+      ],
+      "chains": {"mode": "presets"},
+      "modifications": {"double_bonds": [0, 1, 2], "hydroxy": [0, 1], "methyls": [0], "max_heads": 1}
+    },
+    {
+      "name": "biphytanyl diols",
+      "match": {"core_types": ["BPD"]},
+      "heads": [{"allowed": "without chains"}],
+      "chains": {"mode": "presets"}
+    },
+    {
+      "name": "quinones",
+      "match": {"groups": ["quinones"]},
+      "category": "quinones",
+      "heads": [],
+      "chains": {"mode": "sites", "rules": {"side chain": "quinone side chain"}}
+    },
+    {
+      "name": "other cores",
+      "help": "carotenoids, sulfated sterols, dimeric archaeols, ...: as they are in pieces.json",
+      "match": {},
+      "heads": [{"allowed": "without chains"}],
+      "chains": {"mode": "default"}
+    }
+  ]
+}

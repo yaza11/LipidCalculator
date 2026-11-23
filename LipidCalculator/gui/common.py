@@ -11,7 +11,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
 from LipidCalculator import Adduct, CompoundDict
-from LipidCalculator.compound_creation.formula_parser import hill_formula  # noqa: F401 (used by the GUI modules)
+from LipidCalculator.chemistry.composition import hill_formula  # noqa: F401 (used by the GUI modules)
 
 logger = logging.getLogger(__name__)
 

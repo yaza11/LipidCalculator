@@ -1,7 +1,7 @@
 """
 Vocabulary of the naming conventions: the names each convention gives to building blocks and combinations of them.
 
-The structure of a lipid is defined by its building blocks (compound_groups/package.json, isoprenoid_blocks.py), this
+The structure of a lipid is defined by its building blocks (structures/data/pieces.json, isoprenoid/cores.py), this
 module only attaches names to them, at the level of the tree of building blocks at which a convention names them:
 - HEADS: head groups (ArchLips spells some of them differently, e.g. 1G is Gly)
 - CORES: cores (ArchLips quinones and dimeric archaeols)
@@ -16,8 +16,8 @@ For all entries: the first name is the one that is written, all names are read.
 """
 from dataclasses import dataclass
 
-from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import cores_of
-from LipidCalculator.compound_groups.intact_polar_lipids.scaffolds import BACKBONES as SCAFFOLDS
+from LipidCalculator.structures.pieces import cores_of
+from LipidCalculator.structures.backbones import BACKBONES as SCAFFOLDS
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -25,7 +25,7 @@ from LipidCalculator.compound_groups.intact_polar_lipids.scaffolds import BACKBO
 # ---------------------------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class HeadNames:
-    head: str  # abbreviation (package.json)
+    head: str  # abbreviation (pieces.json)
     archlips: tuple[str, ...]
 
 
@@ -45,7 +45,7 @@ HEADS: tuple[HeadNames, ...] = (
 # ---------------------------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class CoreNames:
-    core: str  # abbreviation (package.json)
+    core: str  # abbreviation (pieces.json)
     kind: str  # 'quinone' (side chain in isoprene units, e.g. MK(7:7)) or 'dimer' (dimeric archaeol)
     archlips: tuple[str, ...]
 
@@ -79,7 +79,7 @@ CORES: tuple[CoreNames, ...] = (
 # ---------------------------------------------------------------------------------------------------------------------
 # lipid classes: head groups on a backbone
 # ---------------------------------------------------------------------------------------------------------------------
-# backbones (scaffolds.py) and the cores (package.json) that are variants of them, e.g. glycerol: DAG, AEG, DEG (archaeol,
+# backbones (backbones.py) and the cores (pieces.json) that are variants of them, e.g. glycerol: DAG, AEG, DEG (archaeol,
 # AR, is a glycerol core too, but built from isoprenoid chains), sphingoid: CER, DHCER, PCER
 BACKBONES: dict[str, tuple[str, ...]] = {backbone: tuple(cores_of(backbone)) for backbone in SCAFFOLDS}
 
