@@ -1,344 +1,198 @@
-"""Module for predicting formulas from mass for given element constraints.
-Implemenentation not finished, consider using chemcalc through API.
 """
-from typing import Self
+Exact enumeration of all element compositions of a mass within a tolerance (the alternative to the MILP of
+from_mass_milp when all formulas are needed, e.g. for MS2 fragments or many precursor candidates).
 
+The search is a tree search over the elements, heaviest first. The root is the empty composition, every level of the
+tree adds one element: a node of level i holds counts of the first i elements and has one child for every count of the
+next element. A count is only used if the target mass can still be reached with it, i.e.
+- partial mass + smallest possible mass of the remaining elements <= target mass + tolerance and
+- partial mass + largest possible mass of the remaining elements >= target mass - tolerance.
+All nodes of a level are expanded at once (breadth first, numpy arrays). Every level stores for each of its nodes the
+index of its parent node and the count of its element, the full compositions are collected for the hits only.
+
+The last (lightest) element, usually H, only needs the counts that fill up the remaining mass. Linear rules on the
+counts (DBE range, element ratios, see FormulaConstraints.linear_rules) therefore become bounds of the second last
+element (usually C) for every node: e.g. n_H <= 3.1 n_C with n_H = (target - partial mass - 12 n_C) / 1.008 is a lower
+bound of n_C. This removes most of the nodes of large masses. The other rules (Lewis, Senior, integer DBE, ...) are
+applied to the result, see FormulaConstraints.rule_masks.
+"""
 import numpy as np
 
-from LipidCalculator.compound_creation.formula_parser import CompoundDict
+from LipidCalculator.formulae_generation.element_ranges import Composition
+from LipidCalculator.isotopes.isotopes import isotope_mass
 
-ELECTRON = 0.000549  # difference in m/z caused by electron (if z=1)
-DEFAULT_ELEMENTS: list[str] = ['C', 'H', 'O', 'N', 'S', 'P', 'Na', 'K']
+# (coefficients, lower limit, upper limit) of a rule
+#   lower limit <= sum(coefficient[element] * count[element]) <= upper limit
+# limit None: no limit, elements without coefficient: 0
+LinearRule: type = tuple[dict[str, float], float | None, float | None]
 
-
-class Constraint:
-    def __init__(self):
-        self._constraints = []
-        self._i = 0
-
-    def add_constrain_abundance(
-            self, element: str, limits: tuple[int | None, int | None]
-    ) -> Self:
-        if limits[0]:  # not None or 0
-            self._constraints.append((element, '>=', limits[0]))
-        if limits[1] is not None:
-            self._constraints.append((element, '<=', limits[1]))
-        return self
-
-    def add_constrain_ratio(
-            self, element: str, limits: tuple[float | None, float | None]
-    ) -> Self:
-        assert limits[0] <= 1, 'relative abundance must be between 0 and 1'
-        assert limits[0] >= 0, 'relative abundance must be between 0 and 1'
-
-        if limits[0]:  # not None or 0
-            self._constraints.append((element, '>=', limits[0]))
-        if limits[1] is not None:
-            self._constraints.append((element, '<=', limits[1]))
-        return self
-
-    def add_constrain_relative_ratio(
-            self,
-            element_nominator,
-            element_denominator,
-            limits: tuple[float | None, float | None]
-    ) -> Self:
-        if limits[0] is not None:
-            self._constraints.append(
-                (element_nominator, '>=', limits[0], element_denominator)
-            )
-        if limits[1] is not None:
-            self._constraints.append(
-                (element_nominator, '<=', limits[1], element_denominator)
-            )
-
-        return self
-
-    @property
-    def _n_constraints(self) -> int:
-        return len(self._constraints)
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        if self._i >= len(self._constraints) - 1:
-            raise StopIteration
-        else:
-            self._i += 1
-            return self.constraints[self._i - 1]
-
-    @property
-    def constraints(self) -> list[tuple]:
-        return self._constraints
-
-    def to_str(self, mass: float) -> str:
-        """Use absolute and relative abundance constrains to get possible value range for elements"""
-        out = {}
-        for c in self.constraints:
-            # TODO
-            ...
+# slack for rounding errors of floats
+_EPS = 1e-9
 
 
-# C:N:P:S between 52:5:1:1 and 108:8:1:1
-default_constrains = Constraint()
-default_constrains.add_constrain_ratio('C', (0.8, 1.))
-default_constrains.add_constrain_ratio('N', (0., .1))
-default_constrains.add_constrain_abundance('P', (0, 2))
-default_constrains.add_constrain_abundance('S', (0, 2))
-
-
-def get_unconstrained_candidates(
-        mz: float,
-        tolerance: float,
-        elements: list[str],
-        current_formula: CompoundDict | None = None
-) -> list[CompoundDict] | None:
-    # do a tree search: recursively subtract elements
-    if current_formula is None:
-        # initialize empty dict
-        current_formula = CompoundDict(dict())
-    results = []
-
-    # update current mass
-    mz_current: float = current_formula.mass
-
-    if abs(mz - mz_current) < tolerance:
-        # reached target mass, return
-        return [current_formula]
-    elif mz_current > mz + tolerance:
-        return []
-    else:
-        elements_new = elements.copy()
-        for el in elements:
-            res = get_unconstrained_candidates(
-                mz,
-                tolerance,
-                elements_new,
-                current_formula.copy() + CompoundDict({el: 1}),
-            )
-            elements_new.remove(el)
-            results.extend(res)
-
-    return results
-
-
-def preprocess_params(
-        mz: float,
-        tolerance: float,
-        elements: list[str],
-):
+def _expand_nodes(min_counts: np.ndarray, max_counts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
-    Initialize vectors containing element masses (elements), which elements are still allowed to be added
-    (elements_whitelist) and the current formula (current_formula)"""
-    # sort elements by weight (heaviest first)
-    elements: np.ndarray[float] = np.sort([CompoundDict({el: 1}).mass for el in elements])[::-1]
-    elements_whitelist: np.ndarray[bool] = np.ones_like(elements, dtype=bool)
-    current_formula: np.ndarray[float] = np.zeros_like(elements)
+    Children of the nodes of a level: for every node i one child per count min_counts[i] <= count <= max_counts[i]
+    (no child if min_counts[i] > max_counts[i]). Returns the index of the parent node and the count of every child.
+    """
+    n_children = np.maximum(max_counts - min_counts + 1, 0)
+    parent_idcs = np.repeat(np.arange(min_counts.size), n_children)
+    # index of the first child of every parent
+    first_child_idcs = np.cumsum(n_children) - n_children
+    position_among_siblings = np.arange(parent_idcs.size) - first_child_idcs[parent_idcs]
+    return parent_idcs, min_counts[parent_idcs] + position_among_siblings
 
-    return mz, tolerance, elements, current_formula, elements_whitelist
+
+def _count_bounds_from_rules(
+        rule_values_of_nodes: np.ndarray,
+        mass_of_nodes: np.ndarray,
+        rule_coefficients: np.ndarray,
+        rule_lower_limits: np.ndarray,
+        rule_upper_limits: np.ndarray,
+        mass_second_last: float,
+        mass_last: float,
+        target_mass: float,
+        tolerance: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Lower and upper bound of the count of the second last element for every node of the level before it, from the
+    linear rules.
+
+    rule_values_of_nodes: (nodes x rules) sum(coefficient * count) of the elements of the node
+    mass_of_nodes: partial mass of the nodes
+    rule_coefficients: (rules x 2) coefficients of the second last and the last element
+
+    With the count x of the second last element, the count of the last element follows from the mass:
+        count_last = (target_mass - mass_of_node - x * mass_second_last) / mass_last + deviation,
+        |deviation| <= tolerance / mass_last.
+    Inserted into a rule, its value is linear in x:
+        value = offset + slope * x + coefficient_last * deviation
+        offset = rule value of the node + coefficient_last * (target_mass - mass_of_node) / mass_last
+        slope = coefficient_second_last - coefficient_last * mass_second_last / mass_last
+    and a rule can be fulfilled if offset + slope * x + max_deviation_term >= lower limit and
+    offset + slope * x - max_deviation_term <= upper limit.
+    """
+    coefficient_second_last, coefficient_last = rule_coefficients[:, 0], rule_coefficients[:, 1]
+    offsets = rule_values_of_nodes + coefficient_last * (target_mass - mass_of_nodes)[:, None] / mass_last
+    slopes = coefficient_second_last - coefficient_last * mass_second_last / mass_last
+    max_deviation_terms = np.abs(coefficient_last) * tolerance / mass_last
+    # (nodes x rules) rule fulfilled if slope * x >= needed and slope * x <= allowed (infinite for no limit)
+    needed = rule_lower_limits - max_deviation_terms - offsets
+    allowed = rule_upper_limits + max_deviation_terms - offsets
+    # dividing by a negative slope turns the inequalities around
+    flat = np.abs(slopes) < _EPS
+    safe_slopes = np.where(flat, 1., slopes)
+    increasing = slopes > 0
+    lower = np.where(increasing, needed / safe_slopes, allowed / safe_slopes)
+    upper = np.where(increasing, allowed / safe_slopes, needed / safe_slopes)
+    # rules that don't depend on x don't bound it, but nodes that violate them get an empty range
+    lower[:, flat], upper[:, flat] = -np.inf, np.inf
+    lower_bounds = lower.max(axis=1, initial=-np.inf)
+    upper_bounds = upper.min(axis=1, initial=np.inf)
+    violated = ((needed > _EPS) | (allowed < -_EPS))[:, flat].any(axis=1)
+    upper_bounds[violated] = -np.inf
+    return lower_bounds, upper_bounds
 
 
-def get_unconstrained_candidates_fast(
-        mz,
+def enumerate_counts(
+        atoms_mass: float,
+        max_counts: Composition,
         tolerance: float,
-        elements: np.ndarray[float],
-        current_formula: np.ndarray[float],
-        elements_whitelist: np.ndarray[bool]
-) -> list[np.ndarray[int]]:
-    """do a tree search: recursively add elements until the mz value is reached within tolerance or exceeded"""
-    results = []
+        min_counts: Composition = None,
+        linear_rules: list[LinearRule] = (),
+        max_nodes: int = 20_000_000
+) -> tuple[list[str], np.ndarray, np.ndarray]:
+    """
+    All element counts with min_counts <= counts <= max_counts whose mass (monoisotopic masses of the atoms) is within
+    tolerance of atoms_mass and that fulfil the linear rules, as (elements, counts (n x elements), mass errors in Da),
+    smallest error first. Elements in the order of max_counts (those with a maximum or minimum above 0). Raises a
+    ValueError if the tree gets larger than max_nodes (use the MILP for such element spaces).
+    """
+    min_counts = min_counts or {}
+    elements = [el for el, n in max_counts.items() if n > 0 or min_counts.get(el, 0) > 0]
+    element_masses = np.array([isotope_mass(el) for el in elements])
+    # level of the tree -> index of its element in elements (heaviest first)
+    element_idx_of_level = np.argsort(-element_masses, kind='stable')
+    n_levels = len(elements)
+    level_masses = element_masses[element_idx_of_level]
+    level_min_counts = np.array([min_counts.get(elements[i], 0) for i in element_idx_of_level], dtype=int)
+    level_max_counts = np.array([max_counts.get(elements[i], 0) for i in element_idx_of_level], dtype=int)
+    # smallest and largest mass the elements of the levels after each level can add
+    min_masses, max_masses = level_min_counts * level_masses, level_max_counts * level_masses
+    min_mass_after_level = np.cumsum(min_masses[::-1])[::-1] - min_masses
+    max_mass_after_level = np.cumsum(max_masses[::-1])[::-1] - max_masses
+    lowest_mass, highest_mass = atoms_mass - tolerance, atoms_mass + tolerance
 
-    # update current mass
-    mz_current: float = (current_formula * elements).sum()
+    # linear rules: coefficients as (rules x levels), limits as arrays with infinite for no limit
+    rule_coefficients = np.array([[coefficients.get(elements[i], 0.) for i in element_idx_of_level]
+                                  for coefficients, _, _ in linear_rules]).reshape(len(linear_rules), n_levels)
+    rule_lower_limits = np.array([-np.inf if low is None else low for _, low, _ in linear_rules])
+    rule_upper_limits = np.array([np.inf if high is None else high for _, _, high in linear_rules])
+    second_last_level = n_levels - 2
 
-    if abs(mz - mz_current) <= tolerance:
-        # reached target mass, return
-        return [current_formula.copy()]
-    elif mz_current > mz + tolerance:
-        return []
-    else:
-        for i, el in enumerate(elements):
-            if not elements_whitelist[i]:
-                continue
-            current_formula[i] += 1
-            res = get_unconstrained_candidates_fast(
-                mz,
-                tolerance,
-                elements,
-                current_formula,
-                elements_whitelist.copy()
-            )
-            # undo
-            current_formula[i] -= 1
+    # the root: empty composition
+    mass_of_nodes = np.zeros(1)
+    # sum(coefficient * count) of every rule for every node, only needed up to the level before the second last
+    rule_values_of_nodes = np.zeros((1, len(linear_rules)))
+    # for every level: (index of the parent node, count of the element of the level) of all its nodes
+    tree_levels: list[tuple[np.ndarray, np.ndarray]] = []
+    for level in range(n_levels):
+        mass_per_atom = level_masses[level]
+        # counts with which the target mass can still be reached
+        lowest_counts = np.maximum(level_min_counts[level], np.ceil(
+            (lowest_mass - mass_of_nodes - max_mass_after_level[level]) / mass_per_atom - _EPS))
+        highest_counts = np.minimum(level_max_counts[level], np.floor(
+            (highest_mass - mass_of_nodes - min_mass_after_level[level]) / mass_per_atom + _EPS))
+        if level == second_last_level:
+            lower_from_rules, upper_from_rules = _count_bounds_from_rules(
+                rule_values_of_nodes, mass_of_nodes, rule_coefficients[:, second_last_level:], rule_lower_limits,
+                rule_upper_limits, level_masses[second_last_level], level_masses[-1], atoms_mass, tolerance)
+            lowest_counts = np.maximum(lowest_counts, np.ceil(lower_from_rules - _EPS))
+            highest_counts = np.minimum(highest_counts, np.floor(upper_from_rules + _EPS))
+        # empty ranges as highest = lowest - 1 (avoids infinite values for the conversion to int)
+        lowest_counts = lowest_counts.astype(int)
+        highest_counts = np.maximum(highest_counts, lowest_counts - 1).astype(int)
+        if (highest_counts - lowest_counts + 1).sum() > max_nodes:
+            raise ValueError('too many element combinations, reduce the element counts')
+        parent_idcs, counts_of_level = _expand_nodes(lowest_counts, highest_counts)
+        mass_of_nodes = mass_of_nodes[parent_idcs] + counts_of_level * mass_per_atom
+        if level < second_last_level:
+            rule_values_of_nodes = (rule_values_of_nodes[parent_idcs]
+                                    + counts_of_level[:, None] * rule_coefficients[:, level])
+        tree_levels.append((parent_idcs, counts_of_level))
 
-            elements_whitelist[i] = False
-            results.extend(res)
-
-    return results
-
-
-def check_constraint(formula: CompoundDict, constraint: tuple) -> bool:
-    # e.g. ('H', '>=', 0.2, 'C') --> nH >= 0.2 * nC
-    el1, operation, lim, *el2 = constraint
-    n_el1 = formula.composition.get(el1, 0)
-
-    if len(el2) > 0:
-        n_el2 = formula.composition.get(el2[0], 0)
-        if operation == ">=":
-            return n_el1 >= lim * n_el2
-        elif operation == "<=":
-            return n_el1 <= lim * n_el2
-
-    # convert lim to absolute if it is provided as float
-    if isinstance(lim, float):
-        # multiply with number of atoms in the formula
-        lim = sum(formula.composition.values()) * lim
-
-    if operation == ">=":
-        return n_el1 >= lim
-    elif operation == "<=":
-        return n_el1 <= lim
-    else:
-        raise NotImplementedError(f'{operation} not implemented!')
-
-
-def check_constraints(formula: CompoundDict, constraints: Constraint) -> bool:
-    for constraint in constraints:
-        if not check_constraint(formula, constraint):
-            return False
-    return True
-
-
-def get_candidates(
-        mz: float,
-        ionization: int,
-        tolerance: float,
-        tolerance_unit: str = 'mDa',
-        constraints: Constraint | None = None,
-        elements: str | list[str] = 'default',
-) -> list[CompoundDict]:
-    assert tolerance_unit in ['mDa', 'ppm', 'Da']
-
-    # concert tolerance to Da
-    if tolerance_unit == 'ppm':
-        tolerance: float = mz * tolerance
-    elif tolerance_unit == 'mDa':
-        tolerance: float = tolerance * 1e-3
-    elif tolerance_unit == 'Da':
-        pass
-    else:
-        raise NotImplementedError('internal error')
-
-    if elements == 'default':
-        elements: list[str] = DEFAULT_ELEMENTS
-
-    # correct for missing / additional electrons
-    mz += -ionization * ELECTRON
-
-    # first, generate a list of all possible combinations
-    # then, apply constrains
-    params_fast = preprocess_params(mz=mz, tolerance=tolerance, elements=elements)
-    res = get_unconstrained_candidates_fast(*params_fast)
-    candidates = [CompoundDict(dict(zip(elements, r))) for r in res]
-    # candidates: list[CompoundDict] = get_unconstrained_candidates(
-    #     mz, tolerance, elements
-    # )
-
-    if constraints is None:
-        return candidates
-
-    # apply constrains
-    candidates_constrained = []
-    for candidate in candidates:
-        if check_constraints(candidate, constraints):
-            candidates_constrained.append(candidate)
-
-    return candidates_constrained
+    # leaves within the tolerance (all of them apart from rounding), smallest error first
+    mass_errors = mass_of_nodes - atoms_mass
+    hit_idcs = np.flatnonzero(np.abs(mass_errors) <= tolerance)
+    hit_idcs = hit_idcs[np.argsort(np.abs(mass_errors[hit_idcs]), kind='stable')]
+    mass_errors = mass_errors[hit_idcs]
+    # collect the counts by following the parents from the leaves back to the root
+    counts = np.zeros((hit_idcs.size, len(elements)), dtype=int)
+    node_idcs = hit_idcs
+    for level in range(n_levels - 1, -1, -1):
+        parent_idcs, counts_of_level = tree_levels[level]
+        counts[:, element_idx_of_level[level]] = counts_of_level[node_idcs]
+        node_idcs = parent_idcs[node_idcs]
+    if linear_rules:
+        # exact check: the bounds of the second last element allowed a non-integer count of the last element
+        fulfilled = linear_rules_mask(linear_rules, elements, counts)
+        counts, mass_errors = counts[fulfilled], mass_errors[fulfilled]
+    return elements, counts, mass_errors
 
 
-class PredictFormulas:
-    def __init__(self, mass: float, delta_mass, elements: list[str], restrictions: str | None = None) -> None:
-        self.mass: float = mass
-        self.delta_mass: float = delta_mass
-        el_masses = []
-        for el in elements:
-            el_d = CompoundDict({el: 1})
-            el_masses.append(el_d.mass)
-
-        o = np.argsort(el_masses)
-        self.element_masses: np.ndarray[float] = np.array(el_masses)[o]
-        self.element_names: np.ndarray[str] = np.array(elements)[o]
-
-        if restrictions is None:
-            restrictions = 'default_organic'
-
-        if restrictions == 'default_organic':
-            # TODO
-            ...
-            # restrictions: dict[str, tuple[int, int]] = {'P': 3, ''}
-
-    def predict(self):
-        ...
+def linear_rules_mask(rules: list[LinearRule], elements: list[str], counts: np.ndarray) -> np.ndarray:
+    """Which rows of counts (columns in the order of elements) fulfil all linear rules"""
+    counts = np.atleast_2d(counts)
+    fulfilled = np.ones(counts.shape[0], dtype=bool)
+    for coefficients, lower_limit, upper_limit in rules:
+        rule_values = counts @ np.array([coefficients.get(el, 0.) for el in elements], dtype=float)
+        if lower_limit is not None:
+            fulfilled &= rule_values >= lower_limit - _EPS
+        if upper_limit is not None:
+            fulfilled &= rule_values <= upper_limit + _EPS
+    return fulfilled
 
 
-if __name__ == '__main__':
-    import time
-    from tqdm import tqdm
-    import matplotlib.pyplot as plt
-
-    # res = get_unconstrained_candidates(30.010565, 1e-3, ['C', 'H', 'O'], )
-    # res = get_unconstrained_candidates(36, 1e-3, ['C', 'H', 'O'], )
-    # res = get_unconstrained_candidates(30.010565, 1e-3, elements=DEFAULT_ELEMENTS)
-    # res = get_candidates(30.010565, tolerance=1e-3, ionization=0, elements=DEFAULT_ELEMENTS)
-    # C83H168N0O5
-    # res = get_candidates(1245.289175, tolerance=3e-3, ionization=0, elements='C H N O'.split())
-    # mz = 180.063390
-
-    mz = 438.68251 - CompoundDict('H+').mass
-    tolerance = mz * 10e-6
-    # mzs = [92.04369999999994]
-    # res_slow = get_unconstrained_candidates(mzs[0], tolerance=tolerance, elements='C H N O P S'.split())
-    # for cd in res_slow:
-    #     print(cd.formula, cd.mass)
-    elements = 'C H N O P S Zn Fe Co U'.split()
-    element_masses = [CompoundDict(el).mass for el in elements]
-    mass_to_el = dict(zip(element_masses, elements))
-    params_fast = preprocess_params(mz=mz, tolerance=tolerance, elements=elements)
-    elements_sorted = [mass_to_el[m] for m in params_fast[2]]
-
-    res = get_unconstrained_candidates_fast(*params_fast)
-    res_fast = [CompoundDict(dict(zip(elements_sorted, [int(i) for i in r]))).formula for r in res]
-
-    c = Constraint()
-    c.add_constrain_ratio('H', (0, .5))
-    c.add_constrain_abundance('Zn', (0, 3))
-    c.add_constrain_abundance('Fe', (0, 2))
-    c.add_constrain_abundance('Co', (0, 3))
-    c.add_constrain_abundance('U', (0, 2))
-    c.add_constrain_relative_ratio('H', 'C', (0.2, 1.))
-
-    print('Formula mass/Da dmz/mDa')
-    res_con = []
-    for r in res_fast:
-        f = CompoundDict(r)
-        m = f.mass
-        check_constraint(f, c.constraints[0])
-        if check_constraints(f, c.constraints):
-            print(f'{r} {m:.4f} {abs(m - mz) / mz * 1e6}')
-            res_con.append(r)
-
-    # plt.figure()
-    # nres = []
-    # for mz in tqdm(mzs):
-    #     args = preprocess_params(mz, tolerance=tolerance, elements=elements)
-    #     # t0 = time.time()
-    #     res = get_unconstrained_candidates_fast(*args)
-    #     # t1 = time.time()
-    #     # res_fast = [CompoundDict(dict(zip(elements, r))) for r in res]
-    #     # ms = [r.mass for r in res_fast]
-    #     nres.append(len(res))
-    #     # print(f'finding {len(res)} took {(t1 - t0) * 1e3:.0f} ms')
-    #     plt.scatter(mz, nres[-1])
-    # plt.show()
-    # pass
+def to_compositions(elements: list[str], counts: np.ndarray) -> list[Composition]:
+    """Rows of counts as compositions without zero counts"""
+    return [{el: int(n) for el, n in zip(elements, row) if n} for row in counts]
