@@ -58,7 +58,7 @@ def _sum_value(core: str, sites, chains: tuple[str, ...]) -> tuple[str, ...] | N
     """The sum composition of chains given per site, as the sum step of the tree writes it (see assembly._fatty_sums),
     None if it has no such value (lyso lipids: an empty site)"""
     from LipidCalculator.structures.chains import Chain
-    from LipidCalculator.nomenclature.conventions.lipidmaps import sphingoid_species
+    from LipidCalculator.structures.core_variants import sphingoid_species
     parsed = [Chain.parse(c) for c in chains]
     if len(parsed) == 1:
         return (str(parsed[0]),)
@@ -77,8 +77,7 @@ def _sum_value(core: str, sites, chains: tuple[str, ...]) -> tuple[str, ...] | N
 
 def assembly_path(rules: AssemblyRules, lipid) -> AssemblyPath | str:
     """The path of the lipid in the tree of the rules, or the reason why it has none"""
-    from LipidCalculator.structures.build import default_isoprenoid_chains, \
-        isoprenoid_spec
+    from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, isoprenoid_spec
     from LipidCalculator.structures.isoprenoid.cores import format_isoprenoid_chains, \
         parse_isoprenoid_spec
     mods = (lipid.core_double_bonds, lipid.core_hydroxy, lipid.core_methyls)
@@ -314,7 +313,8 @@ class AttestedRules(AssemblyRules):
     def _close_chains(self, a: Assembly) -> Assembly:
         a = super()._close_chains(a)
         # a modification step for attested modifications also where the family has none (e.g. OH-BPD)
-        if a.modifications == (0, 0, 0) and 'modifications' not in self.relax and                 any(any(m) for m in self._mods_node(a)):
+        if a.modifications == (0, 0, 0) and 'modifications' not in self.relax and \
+                any(any(m) for m in self._mods_node(a)):
             a = replace(a, modifications=None)
         return a
 
@@ -343,7 +343,7 @@ class AttestedRules(AssemblyRules):
 # building the attestation from the reference library and LMSD
 # ---------------------------------------------------------------------------------------------------------------------
 def _parse_library_entry(entry: tuple[str, str]):
-    from LipidCalculator.databases.atlas import parse_library_name
+    from LipidCalculator.databases.reference_library import parse_library_name
     source, name = entry
     try:
         return source, parse_library_name(name)
@@ -375,7 +375,7 @@ def reference_lipids(library: str | None, lmsd: str | None, workers: int | None 
     """(source, Lipid) of the names of the reference library and LMSD, Lipid None if the name cannot be parsed"""
     import sqlite3
     from multiprocessing import Pool
-    from LipidCalculator.databases.atlas import library_source
+    from LipidCalculator.databases.reference_library import library_source
     entries: list = []
     if library:
         with sqlite3.connect(f'file:{os.path.abspath(library)}?mode=ro', uri=True) as con:
@@ -396,7 +396,8 @@ def reference_lipids(library: str | None, lmsd: str | None, workers: int | None 
 def build_attestation(rules: AssemblyRules | None = None, library: str | None = None, lmsd: str | None = None,
           workers: int | None = None) -> Attestation:
     """Attestation of the names of the reference library and LMSD (defaults of databases/atlas.py)"""
-    from LipidCalculator.databases.atlas import LMSD_PATH, REFERENCE_LIBRARY_PATH
+    from LipidCalculator.databases.atlas import LMSD_PATH
+    from LipidCalculator.databases.reference_library import REFERENCE_LIBRARY_PATH
     _init_worker()
     rules = rules or AssemblyRules.load()
     lipids = reference_lipids(library or REFERENCE_LIBRARY_PATH, lmsd or LMSD_PATH, workers)

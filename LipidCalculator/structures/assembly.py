@@ -41,8 +41,9 @@ from typing import Callable, Iterable, Iterator
 from LipidCalculator.structures.chains import Chain, max_double_bonds
 from LipidCalculator.structures.isoprenoid.cores import ISOPRENOID_SPEC_RE, CORE_TYPES, \
     format_isoprenoid_spec, format_isoprenoid_chains, parse_isoprenoid_spec, parse_isoprenoid_chains
-from LipidCalculator.structures.pieces import ISOPRENOID_SPECS, CORE_GROUPS, \
-    CORE_VARIANTS, HEAD_GROUPS, PIECES_BY_GROUP, ISOPRENOID_TEMPLATES, chain_placeholders, n_head_attachments, pieces_in_groups
+from LipidCalculator.structures.pieces import ISOPRENOID_SPECS, CORE_GROUPS, CORE_VARIANTS, HEAD_GROUPS, \
+    PIECES_BY_GROUP, ISOPRENOID_TEMPLATES, pieces_in_groups
+from LipidCalculator.structures.placeholders import chain_placeholders, n_head_attachments
 
 RULES_FILE: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'assembly_rules.json')
 # value of a head group step that leaves the remaining head group sites free
@@ -555,14 +556,15 @@ class AssemblyRules:
         mods = (lipid.core_double_bonds, lipid.core_hydroxy, lipid.core_methyls)
         heads = [*lipid.heads, END]
         core = lipid.core
-        from LipidCalculator.structures.build import isoprenoid_spec
+        from LipidCalculator.structures.isoprenoid.resolve import isoprenoid_spec
         spec = isoprenoid_spec(core)
         if spec is not None:
             core_type, blocks, _ = parse_isoprenoid_spec(spec)
             if core_type not in core_infos():
                 return []
             info = core_infos()[core_type]
-            preset = core if core in info.presets else next((p for p in info.presets if ISOPRENOID_SPECS[p] == spec), None)
+            preset = core if core in info.presets else \
+                next((p for p in info.presets if ISOPRENOID_SPECS[p] == spec), None)
             paths = []
             if preset is not None and not lipid.core_chains:
                 paths.append(('presets', [core_type, *heads, preset, mods]))
@@ -599,7 +601,7 @@ class AssemblyRules:
 def _fatty_sums(core: str, sites: tuple[ChainSite, ...], rule: ChainRule) -> tuple[tuple[str, ...], ...]:
     """Sum compositions of all chain sites (each chain within the rule), at least the double bonds of the pieces; the
     chains of ceramides are given as sphingoid base and N-acyl chain like LIPID MAPS names (e.g. Cer 18:1;O2/16:0)"""
-    from LipidCalculator.nomenclature.conventions.lipidmaps import sphingoid_species
+    from LipidCalculator.structures.core_variants import sphingoid_species
     n = len(sites)
     # ceramides without chains in head groups: sphingoid base and N-acyl chain
     species = n == 2 and any(s.kind == 'sphingoid base' for s in sites)

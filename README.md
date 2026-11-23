@@ -33,7 +33,7 @@ cren = Lipid.parse('Crenarchaeol')       # trivial name
 pc.formula            # 'C42H82NO8P'
 pc.mass               # 759.5778
 pc.mz('[M+H]+')       # 760.5851
-pc.names              # {'standard': 'PC 16:0_18:1', 'lipidmaps': ..., 'blocks': 'PC-DAG 16:0/18:1', 'pieces': ...}
+pc.names              # {'standard': 'PC 16:0_18:1', 'lipidmaps': ..., 'lipidcalculator': 'PC-DAG 16:0/18:1', 'piece_list': ...}
 pc.smiles, pc.mol()   # structure (RDKit)
 pc.ions()             # table of [M+H]+, [M+NH4]+, [M+Na]+
 pc.core_only()        # the lipid without head groups
@@ -96,8 +96,8 @@ parsed, and `lipid.name` returns a standardized name:
 | ArchLips (Zheng et al., *Nat. Commun.* 2025) | archaeal lipids (standard) | `2Gly-GDGT-0`, `PG-Archaeol(20:0_20:0)` |
 | LIPID MAPS shorthand (Liebisch et al., *J. Lipid Res.* 2020) | bacterial and eukaryotic lipids (standard) | `PC 16:0_18:1`, `Cer 18:1;O2/24:0` |
 | Trivial names | where neither applies | `Crenarchaeol`, `Phytane` |
-| Building blocks | internal identification of pieces | `PC-DAG 16:0/18:1`, `PE-AR(20:0_25:1)` |
-| Pieces | input to the structure builder | `PE DAG C16:0 C18:1`, `2G GDGT0` |
+| LipidCalculator names (`lipidcalculator`) | internal identification of pieces | `PC-DAG 16:0/18:1`, `PE-AR(20:0_25:1)` |
+| Piece lists (`piece_list`) | input to the structure builder | `PE DAG C16:0 C18:1`, `2G GDGT0` |
 
 Other dialects (SwissLipids, HMDB, MS-DIAL, ...) are normalized via [Goslin](https://github.com/lifs-tools/pygoslin).
 See [nomenclature/names.py](LipidCalculator/nomenclature/names.py) and the module docstrings in
@@ -162,7 +162,7 @@ Layers from bottom to top: chemistry ← structures ← nomenclature ← databas
 | `ms2/` | MS2 fragment prediction (alpha/inductive/sigma cleavage), adduct placement on molecules |
 | `drawing/` | depiction of lipids, molecule plots |
 | `databases/` | lipid atlas (SQLite), LIPID MAPS Structure Database reader |
-| `analysis/` | Kendrick mass defects |
+| `analysis/` | Kendrick mass defects (`kendrick.py`) and their overview plots and tables (`kendrick_overview.py`) |
 | `explorer/` | interactive HTML explorer of the building blocks and assembly rules |
 | `gui/` | tkinter GUI |
 

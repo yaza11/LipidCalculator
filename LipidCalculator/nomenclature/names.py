@@ -10,8 +10,8 @@ Conventions (see the modules for their rules):
 - archlips: e.g. 2Gly-GDGT-0, GDGT-2a, PG-Archaeol(20:0_20:0) (archlips.py)
 - lipidmaps: LIPID MAPS shorthand and MS-DIAL names, e.g. PC 16:0_18:1, PC 34:1, Cer 18:1;O2/16:0 (lipidmaps.py),
   other dialects (SwissLipids, HMDB, older LIPID MAPS names like PC(16:0/18:1(9Z))) through Goslin (conventions/goslin.py)
-- blocks: building blocks joined to a name, e.g. PC-DAG 16:0/18:1, 2G-(PG-)GDGT0, PE-AR(20:0_25:1) (conventions/lipidcalculator.py)
-- pieces: building blocks separated by spaces, as for build_lipid, e.g. PE DAG C16:0 C18:1 (conventions/piece_list.py)
+- lipidcalculator: building blocks joined to a name, e.g. PC-DAG 16:0/18:1, 2G-(PG-)GDGT0, PE-AR(20:0_25:1) (conventions/lipidcalculator.py)
+- piece_list: building blocks separated by spaces, as for build_lipid, e.g. PE DAG C16:0 C18:1 (conventions/piece_list.py)
 """
 from typing import Callable
 
@@ -23,11 +23,11 @@ CONVENTIONS: dict[str, tuple[Callable[[str], Lipid], Callable[[Lipid], str | Non
     'trivial': (trivial.parse, trivial.format),
     'archlips': (archlips.parse, archlips.format),
     'lipidmaps': (lipidmaps.parse, lipidmaps.format),
-    'blocks': (lipidcalculator.parse, lipidcalculator.format),
-    'pieces': (piece_list.parse, piece_list.format),
+    'lipidcalculator': (lipidcalculator.parse, lipidcalculator.format),
+    'piece_list': (piece_list.parse, piece_list.format),
 }
 # conventions tried for the standard name, in this order
-STANDARD_ORDER: list[str] = ['archlips', 'lipidmaps', 'trivial', 'blocks']
+STANDARD_ORDER: list[str] = ['archlips', 'lipidmaps', 'trivial', 'lipidcalculator']
 
 
 def parse_name(name: str, convention: str | None = None) -> Lipid:
@@ -79,7 +79,7 @@ def _check_goslin_formula(name: str, normalized: str, lipid: Lipid) -> None:
 
 
 def format_name(lipid: Lipid, convention: str = 'standard') -> str | None:
-    """Name in a convention ('standard', 'archlips', 'lipidmaps', 'trivial', 'blocks', 'pieces'), None if the
+    """Name in a convention ('standard', 'archlips', 'lipidmaps', 'trivial', 'lipidcalculator', 'piece_list'), None if the
     convention does not cover the lipid"""
     if convention == 'standard':
         return standard_name(lipid)

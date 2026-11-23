@@ -67,7 +67,7 @@ def parse(name: str | Iterable[str]) -> Lipid:
         raise NotSupported(f'{name} has no core')
     if len(heads) > 2:
         raise NotSupported(f'{name} has more than two head groups')
-    return Lipid(tuple(heads), chains=tuple(chains), **core, parsed_as='pieces')
+    return Lipid(tuple(heads), chains=tuple(chains), **core, parsed_as='piece_list')
 
 
 def format(lipid: Lipid) -> str:

@@ -71,7 +71,7 @@ class StructureFeatures:
 def _isoprenoid_chains(lipid):
     """(core type, chain blocks, the chains are positioned) of an isoprenoid core with the modifications of the
     lipid, None for other cores"""
-    from LipidCalculator.structures.build import isoprenoid_spec
+    from LipidCalculator.structures.isoprenoid.resolve import isoprenoid_spec
     from LipidCalculator.structures.isoprenoid.cores import parse_isoprenoid_spec, \
         parse_isoprenoid_chains
     spec = isoprenoid_spec(lipid.core)
@@ -162,7 +162,8 @@ def open_aspects(lipid) -> frozenset[str]:
         chains = [Chain.parse(c) for c in lipid.chains]
         sites = _chain_sites(lipid)
         implicit_db = sum(s.implicit[1] for s in sites)
-        # chains given per site are at their sites, names without sn positions (PC 16:0_18:1) set Lipid.unspecified_aspects
+        # chains given per site are at their sites, names without sn positions (PC 16:0_18:1) set
+        # Lipid.unspecified_aspects
         if len(chains) == 1 and len(sites) > 1:
             out |= {'chain distribution', 'sn positions'}
         if f.double_bonds > implicit_db:

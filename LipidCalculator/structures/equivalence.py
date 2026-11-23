@@ -16,9 +16,9 @@ import itertools
 from collections import Counter
 from functools import lru_cache
 
-from LipidCalculator.structures.pieces import HEAD_GROUPS, CORE_GROUPS, \
-    CHAIN_PLACEHOLDERS, PLACEHOLDER_ELEMENTS, pieces_in_groups
+from LipidCalculator.structures.pieces import HEAD_GROUPS, CORE_GROUPS, pieces_in_groups
 from LipidCalculator.structures.lipid import NotSupported
+from LipidCalculator.structures.placeholders import CHAIN_PLACEHOLDERS, PLACEHOLDER_ELEMENTS
 
 # spelling used for head group aliases (ArchLips mostly writes Ac-, not AC-)
 PREFERRED_HEADS: set[str] = {'Ac'}

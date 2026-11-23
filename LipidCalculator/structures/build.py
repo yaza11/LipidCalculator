@@ -35,16 +35,15 @@ from rdkit.Chem import rdMolDescriptors
 from rdkit.Chem.rdchem import Mol, Atom
 
 from LipidCalculator.structures.chains import CHAIN_PLACEHOLDER, Chain, is_chain
-from LipidCalculator.structures.pieces import PLACEHOLDER_ELEMENTS, \
-    HEAD_PLACEHOLDER, piece_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, HEAD_GROUPS, CORE_GROUPS, \
-    CHAIN_PLACEHOLDERS, ISOPRENOID_SPECS, ISOPRENOID_TEMPLATES, chain_in_piece
-from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, isoprenoid_spec_smiles, \
-    add_core_modifications, format_isoprenoid_spec, format_isoprenoid_chains, parse_isoprenoid_spec, parse_isoprenoid_chains, \
-    CORE_TYPES
-from LipidCalculator.structures.isoprenoid.archlips_cores import is_archlips_core, archlips_core_smiles, \
-    archlips_core_specs
+from LipidCalculator.structures.pieces import piece_smiles, ABBREVIATION_TO_GROUP, ABBREVIATIONS, HEAD_GROUPS, \
+    CORE_GROUPS
+from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, isoprenoid_spec_smiles
+from LipidCalculator.structures.isoprenoid.archlips_cores import is_archlips_core, archlips_core_smiles
 
 from LipidCalculator.chemistry.mol_utils import label_atom_indices, mol_from_str, combine_mols
+from LipidCalculator.structures.isoprenoid.resolve import isoprenoid_core_smiles
+from LipidCalculator.structures.placeholders import CHAIN_PLACEHOLDERS, HEAD_PLACEHOLDER, PLACEHOLDER_ELEMENTS, \
+    chain_in_piece, remove_placeholder_atoms
 
 logger = logging.getLogger(__name__)
 
@@ -162,16 +161,6 @@ def _remove_empty_chain_atoms(mol: Mol) -> Mol:
     return rw.GetMol()
 
 
-def remove_placeholder_atoms(mol: Mol) -> Mol:
-    """Remove atoms that are being used as placeholders."""
-    edmol: Chem.EditableMol = Chem.EditableMol(mol)
-    atoms_to_remove = [atom.GetIdx() for atom in mol.GetAtoms() if atom.GetSymbol() in PLACEHOLDER_ELEMENTS]
-    # Remove in reverse order to avoid index shift
-    for idx in sorted(atoms_to_remove, reverse=True):
-        edmol.RemoveAtom(idx)
-    return Chem.RemoveHs(edmol.GetMol())
-
-
 def smiles_of(name: str | tuple[int, int]) -> str:
     """SMILES (with placeholders) of a chain (str, e.g. 'C18:1;(2OH)', or tuple (length, double bonds)), an
     isoprenoid core built from isoprene units (e.g. GDGT(40:0_40:0(2cp))), an ArchLips core (e.g. GDGT-2a) or the
@@ -190,70 +179,6 @@ def smiles_of(name: str | tuple[int, int]) -> str:
         # tetraether core of the ArchLips library, e.g. GDGT-2a
         return archlips_core_smiles(name)
     raise KeyError(f'structure with name {name} not found')
-
-
-def isoprenoid_spec(name: str) -> str | None:
-    """Spec of isoprenoid/cores.py of a core: the name itself (e.g. GDGT(40:0_40:0(2cp))), a preset of pieces.json (e.g.
-    GDGT0) or an ArchLips core (e.g. GDGT-2a); None for other cores"""
-    if is_isoprenoid_spec(name):
-        return name
-    if name in ISOPRENOID_SPECS:
-        return ISOPRENOID_SPECS[name]
-    spec = archlips_core_specs().get(name)
-    return spec if spec is not None and is_isoprenoid_spec(spec) else None
-
-
-def isoprenoid_core_smiles(core: str, core_chains: str | None = None, double_bonds: int = 0, hydroxy: int = 0,
-                           methyls: int = 0) -> str | None:
-    """SMILES of a core with its isoprenoid chains (core_chains, e.g. '20:1_25:0(OH)' for archaeols, in isoprene units
-    for quinones, e.g. '7:7') and the modifications of the whole core (isoprenoid.cores.add_core_modifications), None
-    if neither is given; raises ValueError for cores that cannot take them"""
-    if not (core_chains or double_bonds or hydroxy or methyls):
-        return None
-    if core in ISOPRENOID_TEMPLATES:
-        if double_bonds or hydroxy or methyls:
-            raise ValueError(f'{core} takes modifications only in its chains (core_chains)')
-        return ISOPRENOID_TEMPLATES[core].smiles(core_chains)
-    spec = isoprenoid_spec(core)
-    if spec is None:
-        raise ValueError(f'{core} is not built from isoprene units, its chains cannot be modified')
-    if core_chains:
-        core_type, chains, options = parse_isoprenoid_spec(spec)
-        new = parse_isoprenoid_chains(core_chains)
-        if len(new) != len(chains):
-            raise ValueError(f'{core} has {len(chains)} isoprenoid chain(s), got {len(new)} ({core_chains})')
-        spec = format_isoprenoid_spec(core_type, new, options)
-    return isoprenoid_spec_smiles(add_core_modifications(spec, double_bonds=double_bonds, hydroxy=hydroxy, methyls=methyls))
-
-
-def default_isoprenoid_chains(core: str) -> str:
-    """Isoprenoid chains of a core that core_chains replaces (notation of ArchLips, in isoprene units for quinones),
-    e.g. '20:0_20:0' for AR, '3:0' for MK, empty for cores without them (tetraethers are modified by core_double_bonds,
-    core_hydroxy and core_methyls instead)"""
-    if core in ISOPRENOID_TEMPLATES:
-        return ISOPRENOID_TEMPLATES[core].isoprenoid_chains
-    spec = isoprenoid_spec(core)
-    if spec is None:
-        return ''
-    core_type, chains, _ = parse_isoprenoid_spec(spec)
-    if any(layout.kind != 'single' for layout in CORE_TYPES[core_type].chains):
-        return ''
-    return format_isoprenoid_chains(chains)
-
-
-def max_core_modifications(core: str, kind: str) -> int:
-    """How many modifications of the whole core of a kind ('double_bonds', 'hydroxy', 'methyls') fit into the core
-    (see isoprenoid.cores.add_core_modifications), 0 for cores not built from isoprene units"""
-    spec = isoprenoid_spec(core)
-    if spec is None:
-        return 0
-    n = 0
-    while True:
-        try:
-            add_core_modifications(spec, **{kind: n + 1})
-        except ValueError:
-            return n
-        n += 1
 
 
 def piece_group(name: str) -> str | None:

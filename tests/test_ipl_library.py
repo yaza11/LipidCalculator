@@ -30,13 +30,13 @@ from rdkit.Chem import rdMolDescriptors
 
 from LipidCalculator import Composition
 from LipidCalculator.structures.build import build_lipid
-from LipidCalculator.databases.atlas import LIPIDCALCULATOR_NAME_RE, parse_library_name  # noqa: F401
 from LipidCalculator.structures.lipid import NotSupported
+from LipidCalculator.databases.reference_library import parse_library_name
 
 DB_ENV_VARIABLE: str = 'LIPIDCALCULATOR_TEST_DB'
 PYTEST_SAMPLE_SIZE: int = 2000
 
-# ---------- mapping of database names to building blocks (atlas.parse_library_name) ----------
+# ---------- mapping of database names to building blocks (reference_library.parse_library_name) ----------
 def recipe(name: str) -> tuple[list[str], dict, str]:
     """Names and keyword arguments for build_lipid and what it was parsed as (see parse_library_name)"""
     lipid = parse_library_name(name)

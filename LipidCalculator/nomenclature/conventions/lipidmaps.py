@@ -7,16 +7,14 @@ RefMet and MS-DIAL, the standard for bacterial and eukaryotic lipids:
 - sphingolipids: <class> <sphingoid base>;O2/<N-acyl chain>, e.g. Cer 18:1;O2/16:0
 """
 import re
-from functools import lru_cache
 from dataclasses import replace
 
 from LipidCalculator.structures.chains import Chain
 from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, parse_isoprenoid_spec_chains
-from LipidCalculator.structures.pieces import ABBREVIATION_TO_GROUP, CORE_GROUPS, \
-    CORE_VARIANTS, chain_placeholders, backbone_cores, core_with_sites, piece_smiles
-from LipidCalculator.structures.backbones import BACKBONES, SPHINGOID_BASES, SphingoidBase
+from LipidCalculator.structures.pieces import ABBREVIATION_TO_GROUP, CORE_GROUPS, CORE_VARIANTS, backbone_cores
 from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.structures.lipid import Lipid, NotSupported
+from LipidCalculator.structures.core_variants import SPHINGO_CORES, glycerol_core, sphingoid_core, split_sphingoid_sum
 
 # lookup tables of the class names (see vocabulary.CLASSES)
 # reading: class (LIPID MAPS, MS-DIAL, Goslin spellings) -> head groups on DAG/AEG (ether lipids), heads with chains
@@ -46,64 +44,8 @@ LYSO_CLASS: dict[str, str] = vocabulary.lyso_classes()
 # glycerol cores (DAG, AEG, DEG)
 GLYCEROL_CORES: list[str] = backbone_cores('glycerol')
 # sphingoid cores (CER, DHCER, PCER) -> oxygens of the sphingoid base in the name (;O2, ;O3)
-SPHINGO_CORES: dict[str, str] = {
-    core: f'O{SPHINGOID_BASES[CORE_VARIANTS[core].variant("base")].n_oxygens}' for core in backbone_cores('sphingoid')
-}
 # empty chain (lyso lipids, sphingoid bases)
 EMPTY: Chain = Chain(0, 0)
-
-
-def glycerol_core(sn1: str = 'acyl', sn2: str = 'acyl') -> str:
-    """Glycerol core with the linkages (scaffolds.LINKAGES) of the chains, e.g. ('alkyl', 'acyl') --> AEG"""
-    return core_with_sites('glycerol', sn1=sn1, sn2=sn2)
-
-
-def sphingoid_base(core: str) -> SphingoidBase:
-    return SPHINGOID_BASES[CORE_VARIANTS[core].variant('base')]
-
-
-@lru_cache(maxsize=None)
-def sphingoid_base_double_bonds(core: str) -> int:
-    """Double bonds of the sphingoid base that the core contains (1 for the 4E double bond of sphingosine)"""
-    return chain_placeholders(piece_smiles(core))[BACKBONES['sphingoid'].chain_sites.index('base')][1]
-
-
-@lru_cache(maxsize=None)
-def sphingoid_core(n_oxygens: int, double_bonds: int, cls: str) -> str:
-    """Core for a sphingoid base with n_oxygens and double_bonds: the sphingoid base with the most double bonds that
-    fit (2O: sphingosine, sphinganine without double bond, 3O: phytosphingosine)"""
-    if cls == 'SL':
-        return 'SL'
-    candidates = [core for core in SPHINGO_CORES if sphingoid_base(core).n_oxygens == n_oxygens
-                  and sphingoid_base_double_bonds(core) <= double_bonds]
-    if not candidates:
-        raise NotSupported(f'sphingoid base with {n_oxygens} O')
-    return max(candidates, key=sphingoid_base_double_bonds)
-
-
-def split_sphingoid_sum(n: int, double_bonds: int) -> tuple[tuple[int, int], tuple[int, int]]:
-    """Sum composition of sphingoid base and N-acyl chain: any valid split gives the same formula, 18 carbons (less
-    for short totals) for the sphingoid base with at most one double bond, the remaining double bonds in the N-acyl
-    chain if they fit"""
-    n_sph = 18 if n >= 20 else max(6, n - 2)
-    n_acyl = n - n_sph
-    db_sph = min(double_bonds, 1)
-    db_acyl = min(double_bonds - db_sph, max(n_acyl - 2, 0))
-    return (n_sph, double_bonds - db_acyl), (n_acyl, db_acyl)
-
-
-def sphingoid_species(core: str, n: int, double_bonds: int) -> tuple[tuple[int, int], tuple[int, int]] | None:
-    """Sphingoid base and N-acyl chain of a sum composition on a sphingoid core, written so that the name is read back
-    as this core: split_sphingoid_sum, but if that sphingoid base would be read as another core (e.g. 18:1;O2 is
-    sphingosine, not sphinganine), the sphingoid base keeps the double bonds of the core and the others go to the
-    N-acyl chain; None if they do not fit there"""
-    (n_sph, db_sph), (n_acyl, db_acyl) = split_sphingoid_sum(n, double_bonds)
-    if sphingoid_core(sphingoid_base(core).n_oxygens, db_sph, '') != core:
-        db_sph = sphingoid_base_double_bonds(core)
-        db_acyl = double_bonds - db_sph
-        if db_acyl > max(n_acyl - 2, 0):
-            return None
-    return (n_sph, db_sph), (n_acyl, db_acyl)
 
 
 def _oxygen_groups(chains) -> set[str]:
@@ -256,7 +198,8 @@ def format(lipid: Lipid) -> str | None:
     except ValueError:  # chains the building blocks cannot build
         return None
     chains = all_chains
-    if core in GLYCEROL_CORES or core == 'AR' or (is_isoprenoid_spec(core) and parse_isoprenoid_spec_chains(core)[0] == 'AR'):
+    if core in GLYCEROL_CORES or core == 'AR' or (
+            is_isoprenoid_spec(core) and parse_isoprenoid_spec_chains(core)[0] == 'AR'):
         if head not in GLYCERO_CLASS:
             return None
         cls = GLYCERO_CLASS[head]

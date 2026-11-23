@@ -165,21 +165,21 @@ TRIVIAL: dict[str, tuple[str, str]] = {
     'Dihydroxyarchaeol': ('archlips', 'Archaeol(20:0(OH)_20:0(OH))'),
     'Extended archaeol': ('archlips', 'Archaeol(20:0_25:0)'),
     'C20-C25 archaeol': ('archlips', 'Archaeol(20:0_25:0)'),
-    'Macrocyclic archaeol': ('blocks', 'MAR(40:0)'),
+    'Macrocyclic archaeol': ('lipidcalculator', 'MAR(40:0)'),
     # tetraethers
     'Caldarchaeol': ('archlips', 'GDGT-0'),
     'Crenarchaeol': ('archlips', 'GDGT-Cren'),
     # hydrocarbons
-    'Phytane': ('blocks', 'HT(20:0)'),
-    'Pristane': ('blocks', 'HT(19:0)'),
-    'Norpristane': ('blocks', 'HT(18:0)'),
-    'Farnesane': ('blocks', 'HT(15:0)'),
-    'Biphytane': ('blocks', 'HH(40:0)'),
-    'Squalane': ('blocks', 'TT(30:0)'),
-    'Lycopane': ('blocks', 'TT(40:0)'),
-    'Crocetane': ('blocks', 'TT(20:0)'),
-    'PMI': ('blocks', 'TT(25:0)'),
-    '2,6,10,15,19-Pentamethylicosane': ('blocks', 'TT(25:0)'),
+    'Phytane': ('lipidcalculator', 'HT(20:0)'),
+    'Pristane': ('lipidcalculator', 'HT(19:0)'),
+    'Norpristane': ('lipidcalculator', 'HT(18:0)'),
+    'Farnesane': ('lipidcalculator', 'HT(15:0)'),
+    'Biphytane': ('lipidcalculator', 'HH(40:0)'),
+    'Squalane': ('lipidcalculator', 'TT(30:0)'),
+    'Lycopane': ('lipidcalculator', 'TT(40:0)'),
+    'Crocetane': ('lipidcalculator', 'TT(20:0)'),
+    'PMI': ('lipidcalculator', 'TT(25:0)'),
+    '2,6,10,15,19-Pentamethylicosane': ('lipidcalculator', 'TT(25:0)'),
 }
 
 

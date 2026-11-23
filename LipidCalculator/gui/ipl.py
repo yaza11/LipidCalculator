@@ -13,8 +13,7 @@ from rdkit.Chem import Mol, rdMolDescriptors
 from rdkit.Chem.Descriptors import ExactMolWt
 
 from LipidCalculator import Adduct
-from LipidCalculator.structures.build import build_lipid, smiles_of, \
-    remove_placeholder_atoms, default_isoprenoid_chains, max_core_modifications
+from LipidCalculator.structures.build import build_lipid, smiles_of
 from LipidCalculator.structures.isoprenoid.cores import (
     CORE_TYPES, DEFAULT_CARBONS, ISOPRENE_CARBONS, IsoprenoidChain, format_isoprenoid_spec, is_isoprenoid_spec
 )
@@ -34,6 +33,8 @@ from LipidCalculator.gui.common import (
     PAD, ADDUCTS, ResultTable, SearchCombobox, SendTargets, add_labeled, hill_formula, run_in_thread, send_buttons,
     show_error
 )
+from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, max_core_modifications
+from LipidCalculator.structures.placeholders import remove_placeholder_atoms
 
 NO_HEAD: str = '(none)'
 # structures that can be drawn in the single IPL tab

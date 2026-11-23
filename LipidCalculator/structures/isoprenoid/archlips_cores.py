@@ -53,7 +53,7 @@ def _canonical(mol) -> str:
 @lru_cache(maxsize=None)
 def archlips_cores() -> dict[str, str]:
     """ArchLips core name -> canonical SMILES without stereochemistry (free OH groups, no placeholders)"""
-    from LipidCalculator.structures.build import remove_placeholder_atoms
+    from LipidCalculator.structures.placeholders import remove_placeholder_atoms
     return {name: _canonical(remove_placeholder_atoms(isoprenoid_spec_mol(spec))) if is_isoprenoid_spec(spec) else spec
             for name, spec in archlips_core_specs().items()}
 
@@ -102,7 +102,7 @@ def _placeholders_at_primary_oh(smiles: str) -> str:
 def smiles_to_isoprenoid_spec(smiles: str) -> str:
     """Spec of isoprenoid/cores.py that builds the structure (verified), the SMILES if there is none"""
     from rdkit import Chem
-    from LipidCalculator.structures.build import remove_placeholder_atoms
+    from LipidCalculator.structures.placeholders import remove_placeholder_atoms
     from LipidCalculator.structures.isoprenoid.recognize import NotRecognized, \
         recognize_smiles
 

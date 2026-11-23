@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 EXAMPLE_CHAINS: tuple[str, ...] = ('C16:0', 'C18:1', 'C18:2', 'C20:4', 'C22:6')
 # convention keys of Lipid.names -> labels shown in the tree
 CONVENTION_LABELS: dict[str, str] = {'standard': 'standard', 'lipidmaps': 'LIPID MAPS', 'archlips': 'ArchLips',
-                                     'trivial': 'trivial', 'blocks': 'blocks', 'pieces': 'pieces'}
+                                     'trivial': 'trivial', 'lipidcalculator': 'LipidCalculator',
+                                     'piece_list': 'pieces'}
 
 
 @dataclass
@@ -265,7 +266,7 @@ def _trivial_by_core_type(presets: dict[str, list[tuple[str, str]]]) -> dict[str
         example = _example(lipid.heads, lipid.core, lipid.chains, core_chains=lipid.core_chains,
                            core_hydroxy=lipid.core_hydroxy)
         out[core_type].append(Node(name, 'core', names={'trivial': name, CONVENTION_LABELS[convention]: other,
-                                                        'blocks': lipidcalculator.format(lipid)},
+                                                        'LipidCalculator': lipidcalculator.format(lipid)},
                                    spec=spec if ISOPRENOID_SPEC_RE.fullmatch(spec) else None, example=example))
     return out
 

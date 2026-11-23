@@ -44,7 +44,7 @@ SPHINGOID_BASES: dict[str, SphingoidBase] = {
 
 @dataclass(frozen=True)
 class Site:
-    placeholder: str  # chain placeholder (pieces.CHAIN_PLACEHOLDERS)
+    placeholder: str  # chain placeholder (placeholders.CHAIN_PLACEHOLDERS)
     variants: dict = field(hash=False)  # variant name -> Linkage or SphingoidBase
 
 

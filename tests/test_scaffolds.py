@@ -9,9 +9,9 @@ import itertools
 
 from rdkit import Chem
 
-from LipidCalculator.structures.pieces import CHAIN_PLACEHOLDERS, CORE_VARIANTS, \
-    core_with_sites, piece_smiles
+from LipidCalculator.structures.pieces import CORE_VARIANTS, core_with_sites, piece_smiles
 from LipidCalculator.structures.backbones import BACKBONES, CoreVariant
+from LipidCalculator.structures.placeholders import CHAIN_PLACEHOLDERS
 
 
 def _all_variants() -> list[CoreVariant]:

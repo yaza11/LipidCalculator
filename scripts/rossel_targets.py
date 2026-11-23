@@ -12,9 +12,9 @@ from rdkit import Chem
 from rdkit.Chem import Mol, rdMolDescriptors
 from rdkit.Chem.Descriptors import ExactMolWt
 
-from LipidCalculator.structures.build import build_lipid, \
-    remove_placeholder_atoms, smiles_of
+from LipidCalculator.structures.build import build_lipid, smiles_of
 from LipidCalculator.chemistry.mol_utils import mol_from_str
+from LipidCalculator.structures.placeholders import remove_placeholder_atoms
 
 PATH_TABLE = r'C:\Users\Yannick Zander\Nextcloud2\Promotion\T-GUAYMAS\from_lipid_calculator\rossel_target_compounds.pickle'
 PATH_CFMID_INPUT = r"C:\Users\Yannick Zander\cfmid\in.txt"

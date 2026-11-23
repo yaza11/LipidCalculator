@@ -26,8 +26,8 @@ from rdkit import Chem, RDLogger
 
 from LipidCalculator.structures import comparison_levels as levels
 from LipidCalculator.structures.lipid import Lipid, NotSupported
-from LipidCalculator.databases.atlas import parse_library_name
 from tests.test_ipl_library import DB_ENV_VARIABLE
+from LipidCalculator.databases.reference_library import parse_library_name
 
 PYTEST_SAMPLE_SIZE: int = 2000
 # (pattern of library names, source, reason): differences that are known and intended
@@ -77,7 +77,7 @@ def check_entry(entry: tuple[str, str, str]) -> dict:
 
 def load_entries(path: str) -> list[tuple[str, str, str]]:
     """Distinct (source, name, SMILES) of a lipid library database"""
-    from LipidCalculator.databases.atlas import library_source
+    from LipidCalculator.databases.reference_library import library_source
     con = sqlite3.connect(f'file:{os.path.abspath(path)}?mode=ro', uri=True)
     try:
         rows = con.execute('SELECT DISTINCT m.annotation_type, m.annotation_source, c.name_sirius, c.smiles '

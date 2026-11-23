@@ -199,7 +199,7 @@ def format_tetraether_core(lipid: Lipid) -> str | None:
 @lru_cache(maxsize=None)
 def _default_isoprenoid_chains(core: str) -> str:
     """Isoprenoid chains of a quinone piece in isoprene units, e.g. '3:0'"""
-    from LipidCalculator.structures.build import default_isoprenoid_chains
+    from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains
     return default_isoprenoid_chains(core)
 
 

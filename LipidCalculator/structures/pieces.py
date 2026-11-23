@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from LipidCalculator.structures.isoprenoid.cores import isoprenoid_spec_smiles, \
     parse_isoprenoid_chains, attach_isoprenoid_chains
 from LipidCalculator.structures.backbones import CoreVariant
+from LipidCalculator.structures.placeholders import CHAIN_PLACEHOLDERS, chain_in_piece
 
 
 def smiles_to_formula(smiles):
@@ -28,57 +29,10 @@ def smiles_to_formula(smiles):
     return rdMolDescriptors.CalcMolFormula(mol)
 
 
-PLACEHOLDER_ELEMENTS: list[str] = ['Fr', 'Cs', 'Rb']
-# placeholder at which head groups are attached
-HEAD_PLACEHOLDER: str = 'Fr'
-# placeholders at which chains are attached
-CHAIN_PLACEHOLDERS: tuple[str, ...] = ('Cs', 'Rb')
-
 # groups of pieces.json whose members are head groups (at most two per molecule)
 HEAD_GROUPS: tuple[str, ...] = ('head groups', 'functional groups')
 # groups whose members can serve as the core of a molecule (exactly one per molecule)
 CORE_GROUPS: tuple[str, ...] = ('core lipids', 'quinones', 'carotenoids')
-
-
-def chain_in_piece(mol, placeholder_idx: int) -> tuple[int, int]:
-    """
-    Carbon atoms and C=C double bonds of a chain that are contained in the piece: all carbons connected to the chain
-    placeholder through C-C bonds, e.g. the carbonyl carbon of an acyl chain (1, 0) or C1-C5 of sphingosine (5, 1).
-    Chain lengths (lipid shorthand) include these carbons.
-    """
-    from rdkit import Chem
-
-    start = mol.GetAtomWithIdx(placeholder_idx).GetNeighbors()[0]
-    carbons: list[int] = []
-    previous, current = placeholder_idx, start
-    while current is not None and current.GetSymbol() == 'C':
-        assert not current.IsInRing(), f'chain placeholder is connected to a ring carbon'
-        carbons.append(current.GetIdx())
-        following = [n for n in current.GetNeighbors()
-                     if n.GetSymbol() == 'C' and n.GetIdx() not in (previous, *carbons)]
-        assert len(following) <= 1, f'carbons at the chain placeholder are branched'
-        previous, current = current.GetIdx(), (following[0] if following else None)
-    n_double_bonds = sum(
-        bond.GetBondType() == Chem.BondType.DOUBLE
-        and bond.GetBeginAtomIdx() in carbons and bond.GetEndAtomIdx() in carbons
-        for bond in mol.GetBonds()
-    )
-    return len(carbons), n_double_bonds
-
-
-def chain_placeholders(smiles: str) -> list[tuple[int, int]]:
-    """chain_in_piece (carbons, double bonds) of each chain placeholder of the piece, in SMILES order"""
-    from rdkit import Chem
-
-    mol = Chem.MolFromSmiles(smiles)
-    return [chain_in_piece(mol, a.GetIdx()) for a in mol.GetAtoms() if a.GetSymbol() in CHAIN_PLACEHOLDERS]
-
-
-def n_head_attachments(smiles: str) -> int:
-    """Attachment points for head groups (Fr placeholders) of the piece"""
-    from rdkit import Chem
-
-    return sum(a.GetSymbol() == HEAD_PLACEHOLDER for a in Chem.MolFromSmiles(smiles).GetAtoms())
 
 
 PIECES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'pieces.json')
@@ -184,7 +138,7 @@ def piece_smiles(name: str) -> str:
 
 
 def backbone_cores(backbone: str) -> list[str]:
-    """Cores that are variants of the backbone (scaffolds.BACKBONES), e.g. 'glycerol' --> ['DAG', 'DEG', 'AEG']"""
+    """Cores that are variants of the backbone (backbones.BACKBONES), e.g. 'glycerol' --> ['DAG', 'DEG', 'AEG']"""
     return [core for core, variant in CORE_VARIANTS.items() if variant.backbone == backbone]
 
 
