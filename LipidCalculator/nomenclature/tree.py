@@ -1,10 +1,14 @@
 """
-The building blocks of LipidCalculator as a tree, with the names of each node in the naming conventions: backbones
-with their sites and core variants, the lipid classes formed by head groups on them, isoprenoid core types with the
-ArchLips cores and package.json presets built from them, other cores and the head groups.
+Two trees of LipidCalculator, used by explorer.py:
+- building_block_tree: the pieces with the names of each node in the naming conventions: backbones with their sites
+  and core variants, the lipid classes formed by head groups on them, isoprenoid core types with the ArchLips cores
+  and package.json presets built from them, other cores and the head groups
+- assembly_tree: which pieces can be combined (assembly.py, assembly_rules.json): families of cores -> cores -> head
+  group sites -> chains -> modifications. Values of a step that lead to the same subtree are one node (e.g. all head
+  groups without chains on DAG), chains are rule nodes that are not expanded; every node counts the lipids below it
 
-The tree is derived from the definitions (scaffolds.py, isoprenoid_blocks.py, archlips_cores.json, package.json,
-vocabulary.py), it is not maintained by hand. Used by explorer.py.
+Both are derived from the definitions (scaffolds.py, isoprenoid_blocks.py, archlips_cores.json, package.json,
+vocabulary.py, assembly_rules.json), they are not maintained by hand.
 """
 import re
 from collections import defaultdict
@@ -27,6 +31,11 @@ class Node:
     info: str = ''
     example: dict | None = None
     children: list['Node'] = field(default_factory=list)
+    # assembly tree: the site the step fills, the rule of the step, the values of this node and the lipids below it
+    site: str | None = None
+    rule: str | None = None
+    values: list[str] | None = None
+    count: int | None = None
 
     def add(self, *nodes: 'Node') -> 'Node':
         self.children.extend(n for n in nodes if n is not None)
@@ -40,10 +49,19 @@ class Node:
     def to_dict(self) -> dict:
         out = {k: v for k, v in (('label', self.label), ('kind', self.kind), ('names', self.names),
                                  ('smiles', self.smiles), ('spec', self.spec), ('info', self.info),
-                                 ('example', self.example)) if v}
+                                 ('example', self.example), ('site', self.site), ('rule', self.rule),
+                                 ('values', self.values), ('count', self.count)) if v}
         if self.children:
             out['children'] = [child.to_dict() for child in self.children]
         return out
+
+
+def _lipid_example(lipid) -> dict | None:
+    """Names (all conventions) and SMILES of a lipid, None if it cannot be built or named"""
+    try:
+        return dict(names={CONVENTION_LABELS[k]: v for k, v in lipid.names.items()}, smiles=lipid.smiles)
+    except Exception:
+        return None
 
 
 def _example(heads: tuple[str, ...], core: str, chains: tuple[str, ...] | None = None, **kwargs) -> dict | None:
@@ -54,8 +72,7 @@ def _example(heads: tuple[str, ...], core: str, chains: tuple[str, ...] | None =
         n = n_chain_targets(core) + sum(n_chain_targets(h) for h in heads)
         chains = EXAMPLE_CHAINS[:n]
     try:
-        lipid = Lipid(heads, core, chains, **kwargs)
-        return dict(names={CONVENTION_LABELS[k]: v for k, v in lipid.names.items()}, smiles=lipid.smiles)
+        return _lipid_example(Lipid(heads, core, chains, **kwargs))
     except Exception:
         return None
 
@@ -175,17 +192,17 @@ def _prefix_key(prefix: str) -> tuple[int, int, int]:
 def _isoprenoid() -> Node:
     from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import archlips_cores, \
         archlips_core_specs
+    from LipidCalculator.compound_groups.intact_polar_lipids.assembly import cores
     from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import CORE_TYPES, BLOCK_CORE_RE
-    from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES
+    from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import BLOCK_SPECS
     from LipidCalculator.nomenclature import trivial
     from LipidCalculator.nomenclature.lipid import Lipid
 
     group = Node('isoprenoid cores', 'group', info='cores built from isoprene units (isoprenoid_blocks.py): a core '
                                                     'type with polyols and chains, the chains with modifications')
-    by_type: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    for entry in IPL_PIECES['core lipids']:
-        if 'block' in entry:
-            by_type[BLOCK_CORE_RE.fullmatch(entry['block'])[1]].append((entry['abbreviation'], entry['block']))
+    # presets of package.json by core type
+    by_type: dict[str, list[tuple[str, str]]] = {
+        name: [(p, BLOCK_SPECS[p]) for p in info.presets] for name, info in cores().items() if info.kind == 'isoprenoid'}
     archlips_by_family: dict[str, dict[str, dict[str, list[str]]]] = defaultdict(lambda: defaultdict(
         lambda: defaultdict(list)))
     for name in archlips_core_specs():
@@ -363,3 +380,142 @@ def search_index(root: Node) -> dict[str, list[str]]:
                 for part in {text, *text.split(', ')}:
                     out[part.lower()].append(node.label)
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# assembly tree
+# ---------------------------------------------------------------------------------------------------------------------
+# steps whose values are summarized by a rule instead of being listed
+_RULE_KINDS: set[str] = {'sum', 'chain'}
+# node kind of the options of a step
+_NODE_KINDS: dict[str, str] = {'core': 'core', 'head': 'head', 'presets': 'preset', 'modifications': 'modification',
+                               'sum': 'chains', 'chain': 'chains'}
+
+
+def _value_text(value) -> str:
+    from LipidCalculator.compound_groups.intact_polar_lipids.assembly import END
+    if value is END:
+        return 'none'
+    if isinstance(value, tuple) and len(value) == 3 and all(isinstance(v, int) for v in value):
+        parts = [f'{n} {name}' for n, name in zip(value, ('DB', 'OH', 'Me')) if n]
+        return ', '.join(parts) or 'unmodified'
+    if isinstance(value, tuple):
+        return '_'.join(value)
+    return str(value)
+
+
+def _values_label(values: list[str]) -> str:
+    if len(values) <= 3:
+        return ', '.join(values)
+    return f'{", ".join(values[:3])}, … ({len(values)})'
+
+
+class _AssemblyTreeBuilder:
+    """Expands the rules from each core; values of a step with the same subtree are merged into one node. The nodes
+    keep the signature of their subtree (_sig) and an assembly of their first value (_assembly) while building."""
+
+    def __init__(self, rules):
+        self.rules = rules
+        self.examples: dict = {}
+
+    def example(self, a) -> dict | None:
+        """Names and structure of the first lipid below the assembly"""
+        lipid = next(self.rules.walk(a), (None, None))[1]
+        if lipid is None:
+            return None
+        if lipid not in self.examples:
+            self.examples[lipid] = _lipid_example(lipid)
+        return self.examples[lipid]
+
+    def expand(self, a) -> tuple[list[Node], int]:
+        """Child nodes of the assembly and the number of lipids below it"""
+        options = self.rules.options(a)
+        if options is None:
+            return [], int(self.rules.allowed(a))
+        if options.kind in _RULE_KINDS:
+            return self._rule_node(a, options)
+        return self.group(a, options, list(options))
+
+    def _rule_node(self, a, options) -> tuple[list[Node], int]:
+        """One node for all values of the step (chains), with the following steps of its first value"""
+        values = list(options)
+        if not values:
+            return [], 0
+        n = sum(self.rules.count(self.rules.add(a, options, v)) for v in values)
+        if not n:
+            return [], 0
+        children, _ = self.expand(self.rules.add(a, options, values[0]))
+        label = f'{len(values)} sum compositions' if options.kind == 'sum' else             f'{len(values)} chains ({options.rule.split(":")[0]})'
+        info = f'{len(values)} values, summarized by the rule'
+        if children:
+            info += f'; the following steps are shown for {_value_text(values[0])}'
+        kind = _NODE_KINDS[options.kind]
+        node = Node(label, kind, site=options.site, rule=options.rule, count=n, children=children, info=info,
+                    values=[_value_text(v) for v in values[:3]] + (['…'] if len(values) > 3 else []))
+        node._sig = (kind, options.site, options.rule, n, tuple(c._sig for c in children))
+        node._assembly = a
+        return [node], n
+
+    def group(self, a, options, values) -> tuple[list[Node], int]:
+        """One node per group of values with the same subtree"""
+        kind = _NODE_KINDS[options.kind]
+        groups: dict[tuple, Node] = {}
+        total = 0
+        for value in values:
+            b = self.rules.add(a, options, value)
+            children, n = self.expand(b)
+            if not n:
+                continue  # no lipid below (e.g. not attested)
+            total += n
+            sig = (kind, options.site, n, tuple(c._sig for c in children))
+            if sig in groups:
+                groups[sig].values.append(_value_text(value))
+                groups[sig].count += n
+                continue
+            node = Node('', kind, site=options.site, rule=options.rule, values=[_value_text(value)], count=n,
+                        children=children)
+            node._sig, node._assembly = sig, b
+            groups[sig] = node
+        for node in groups.values():
+            node.label = _values_label(node.values)
+            node._sig += (tuple(node.values),)
+        return list(groups.values()), total
+
+    def finish(self, node: Node) -> None:
+        """Examples of the nodes (first lipid below them)"""
+        if hasattr(node, '_assembly'):
+            node.example = self.example(node._assembly)
+        for child in node.children:
+            self.finish(child)
+
+
+def _family_rule(family) -> str:
+    heads = '; '.join(f'head {i}: {h["allowed"] if isinstance(h["allowed"], str) else ", ".join(h["allowed"])}'
+                      for i, h in enumerate(family.heads, 1)) or 'no head groups'
+    chains = f'chains: {family.chains["mode"]}'
+    if family.chains.get('rules'):
+        chains += ' (' + ', '.join(f'{site} sites: {rule}' for site, rule in family.chains['rules'].items()) + ')'
+    if family.chains.get('order'):
+        chains += f', {family.chains["order"]}'
+    out = f'{heads}. {chains}.'
+    if family.modifications:
+        out += ' Modifications: ' + ', '.join(f'{k.replace("_", " ")} {v}' for k, v in
+                                              family.modifications.items()) + '.'
+    return out
+
+
+def assembly_tree(rules=None) -> Node:
+    """Families of the rules -> cores -> head group sites -> chains -> modifications, see the module docstring"""
+    from LipidCalculator.compound_groups.intact_polar_lipids.assembly import Assembly, Rules, cores
+    rules = rules or Rules.load()
+    builder = _AssemblyTreeBuilder(rules)
+    root = Node('assembly', 'root', info=rules.data.get('description', ''))
+    start = Assembly()
+    core_options = rules.options(start)
+    for family, data in zip(rules.families, rules.data['families']):
+        children, n = builder.group(start, core_options, [c for c in cores() if rules.family(c) is family])
+        root.add(Node(family.name, 'family', info=data.get('help', ''), rule=_family_rule(family), site='family',
+                      count=n, children=children))
+    root.count = sum(c.count for c in root.children)
+    builder.finish(root)
+    return root

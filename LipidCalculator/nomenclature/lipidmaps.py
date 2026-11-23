@@ -7,6 +7,7 @@ RefMet and MS-DIAL, the standard for bacterial and eukaryotic lipids:
 - sphingolipids: <class> <sphingoid base>;O2/<N-acyl chain>, e.g. Cer 18:1;O2/16:0
 """
 import re
+from functools import lru_cache
 from dataclasses import replace
 
 from LipidCalculator.compound_groups.intact_polar_lipids.chains import Chain
@@ -61,11 +62,13 @@ def sphingoid_base(core: str) -> SphingoidBase:
     return SPHINGOID_BASES[CORE_VARIANTS[core].variant('base')]
 
 
+@lru_cache(maxsize=None)
 def sphingoid_base_double_bonds(core: str) -> int:
     """Double bonds of the sphingoid base that the core contains (1 for the 4E double bond of sphingosine)"""
     return chain_targets(get_smiles(core))[BACKBONES['sphingoid'].chain_sites.index('base')][1]
 
 
+@lru_cache(maxsize=None)
 def sphingoid_core(n_oxygens: int, double_bonds: int, cls: str) -> str:
     """Core for a sphingoid base with n_oxygens and double_bonds: the sphingoid base with the most double bonds that
     fit (2O: sphingosine, sphinganine without double bond, 3O: phytosphingosine)"""
@@ -89,6 +92,20 @@ def split_sphingoid_sum(n: int, double_bonds: int) -> tuple[tuple[int, int], tup
     return (n_sph, double_bonds - db_acyl), (n_acyl, db_acyl)
 
 
+def sphingoid_species(core: str, n: int, double_bonds: int) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """Sphingoid base and N-acyl chain of a sum composition on a sphingoid core, written so that the name is read back
+    as this core: split_sphingoid_sum, but if that sphingoid base would be read as another core (e.g. 18:1;O2 is
+    sphingosine, not sphinganine), the sphingoid base keeps the double bonds of the core and the others go to the
+    N-acyl chain; None if they do not fit there"""
+    (n_sph, db_sph), (n_acyl, db_acyl) = split_sphingoid_sum(n, double_bonds)
+    if sphingoid_core(sphingoid_base(core).n_oxygens, db_sph, '') != core:
+        db_sph = sphingoid_base_double_bonds(core)
+        db_acyl = double_bonds - db_sph
+        if db_acyl > max(n_acyl - 2, 0):
+            return None
+    return (n_sph, db_sph), (n_acyl, db_acyl)
+
+
 def lipid_from_pieces(names: list[str], kwargs: dict, family: str) -> Lipid:
     """Heads before the core, chains after it"""
     groups = [ABBREVIATION_TO_GROUP.get(n) for n in names]
@@ -97,6 +114,12 @@ def lipid_from_pieces(names: list[str], kwargs: dict, family: str) -> Lipid:
     return Lipid(heads=tuple(names[:i_core]), core=names[i_core], chains=tuple(names[i_core + 1:]),
                  core_chains=kwargs.get('core_chains'), core_double_bonds=kwargs.get('core_double_bonds', 0),
                  family=family)
+
+
+def _oxygen_groups(chains) -> set[str]:
+    """Oxygens written as ;O/;2O (without position) do not say which functional group they are (hydroxyl, oxo,
+    ester to another chain), see levels.py"""
+    return {'oxygen functional groups'} if any(c.hydroxy for c in chains) else set()
 
 
 def _read_chain(chain: str) -> Chain:
@@ -155,13 +178,19 @@ def parse(name: str) -> Lipid:
         elif cls == 'BMP' and len(chains) == 1:
             # one acyl chain on each glycerol, so a sum composition is split here
             chains = chains[0].split(2)
+        unspecified = _oxygen_groups(chains)
+        if '/' not in rest and len({str(c) for c in chains}) > 1:
+            unspecified.add('sn positions')
+        if len(re.split('[_/]', rest)) < len(chains):
+            unspecified |= {'chain distribution', 'sn positions'}  # sum compositions split above
         if cls in MSDIAL_LYSO:
+            unspecified.add('sn positions')  # LPC 18:1: the chain may be at sn-1 or sn-2
             chains += [EMPTY]
         elif cls == 'BMP':
             # sn-1 of the core glycerol is free
             chains = [EMPTY] + chains
         return Lipid(heads=tuple(MSDIAL_GLYCERO[cls]), core=glycerol_core('alkyl' if ether else 'acyl'),
-                     chains=tuple(map(str, chains)), family=family)
+                     chains=tuple(map(str, chains)), family=family, unspecified=frozenset(unspecified))
     if cls in MSDIAL_SPHINGO:
         heads = list(MSDIAL_SPHINGO[cls])
         extra = []
@@ -176,6 +205,7 @@ def parse(name: str) -> Lipid:
             raise NotSupported(f'unknown {cls} notation')
         # both MS-DIAL (18:1;2O) and LIPID MAPS (18:1;O2) notation
         n, db, n_oxygens = int(s[1]), int(s[2]), int(s[3] or s[4] or 1)
+        unspecified = _oxygen_groups(extra)
         if cls == 'SPB':
             acyl = EMPTY
         elif s[5]:
@@ -183,13 +213,19 @@ def parse(name: str) -> Lipid:
         else:
             (n, db), (n_acyl, db_acyl) = split_sphingoid_sum(n, db)
             acyl = Chain(n_acyl, db_acyl)
+            unspecified.add('chain distribution')  # the split into sphingoid base and N-acyl chain is a representative
+        unspecified |= _oxygen_groups([acyl])
         core = sphingoid_core(n_oxygens, db, cls)
-        return Lipid(tuple(heads), core, tuple(map(str, (Chain(n, db), acyl, *extra))), family=family)
+        return Lipid(tuple(heads), core, tuple(map(str, (Chain(n, db), acyl, *extra))), family=family,
+                     unspecified=frozenset(unspecified))
     if cls in MSDIAL_ACYL:
         if not re.fullmatch(CHAIN + r'(?:/' + CHAIN + r')?', rest):
             raise NotSupported(f'unknown {cls} notation')
-        return Lipid(core=MSDIAL_ACYL[cls], chains=tuple(str(_read_chain(c)) for c in rest.split('/')),
-                     family=family)
+        chains = [_read_chain(c) for c in rest.split('/')]
+        # N-acyl amino acids with an esterified hydroxy fatty acid: the name does not give the position of the ester
+        unspecified = _oxygen_groups(chains) | ({'oxygen functional groups'} if len(chains) > 1 else set())
+        return Lipid(core=MSDIAL_ACYL[cls], chains=tuple(map(str, chains)), family=family,
+                     unspecified=frozenset(unspecified))
     if cls in ('SE', 'ST'):
         # sterol (ester) skeletons are cores named like the database without the acyl chain
         if (s := re.fullmatch(r'(?P<key>.+?)(?:/|;FA )(?P<chain>' + CHAIN + r')', name)) \

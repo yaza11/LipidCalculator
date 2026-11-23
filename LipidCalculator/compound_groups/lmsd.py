@@ -31,6 +31,18 @@ CLASS_LEVELS: tuple[str, ...] = ('category', 'main_class', 'sub_class')
 _FIELD = re.compile(r'^> +<([^>]+)>[^\n]*\n(.*?)(?:\n\n|\n?$)', re.M | re.S)
 
 
+def candidate_names(record: dict) -> list[tuple[str, str]]:
+    """(kind, name) to try: common name, abbreviation, synonyms"""
+    out = [('common name', record.get('common_name')), ('abbreviation', record.get('abbreviation'))]
+    out += [('synonym', s.strip()) for s in (record.get('synonyms') or '').split(';')]
+    seen, unique = set(), []
+    for kind, name in out:
+        if name and name not in seen:
+            seen.add(name)
+            unique.append((kind, name))
+    return unique
+
+
 def read_sdf(path: str) -> list[dict]:
     """Data fields of the records (molblocks are skipped), '-' (missing) is None"""
     records = []

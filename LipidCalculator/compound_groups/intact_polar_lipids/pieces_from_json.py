@@ -174,10 +174,13 @@ def get_entry_by_abbreviation(name: str) -> pd.DataFrame:
     return DATA_FRAME_IPL_PIECES.loc[match, :]
 
 
+_SMILES: dict[str, str] = {e['abbreviation']: e['SMILES'] for e in _entries}
+assert len(_SMILES) == len(_entries), 'abbreviations of package.json must be unique'
+
+
 def get_smiles(name: str) -> str:
     """SMILES (with placeholders) of the piece with the abbreviation"""
-    e = get_entry_by_abbreviation(name)
-    return e.SMILES.values[0]
+    return _SMILES[name]
 
 
 def cores_of(backbone: str) -> list[str]:

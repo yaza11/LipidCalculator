@@ -14,9 +14,7 @@ from rdkit.Chem.Descriptors import ExactMolWt
 
 from LipidCalculator import Adduct
 from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import ipl_automatic_bonds, get_struct, \
-    remove_placeholder_atoms
-from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_chains import describe_isoprenoid_chains, \
-    has_biphytanyl_chains, n_hydroxy_positions, n_methyl_positions
+    remove_placeholder_atoms, default_isoprenoid_chains, max_core_modifications
 from LipidCalculator.compound_groups.intact_polar_lipids.isoprenoid_blocks import (
     CORE_TYPES, DEFAULT_CARBONS, ISOPRENE_CARBONS, ChainBlock, format_block_core, is_block_core
 )
@@ -79,25 +77,26 @@ def takes_chains(piece: str) -> bool:
 @lru_cache(maxsize=None)
 def isoprenoid_chains(core: str) -> str:
     """Isoprenoid chains of a core piece, e.g. '20:0_20:0', empty if it has none"""
-    return describe_isoprenoid_chains(mol_from_str(get_struct(core)), in_units=core in CHAINS_IN_ISOPRENE_UNITS)
+    return default_isoprenoid_chains(core)
 
 
 @lru_cache(maxsize=None)
 def takes_core_double_bonds(core: str) -> bool:
-    """Whether the core has biphytanyl chains (tetraethers) that can be unsaturated"""
-    return has_biphytanyl_chains(mol_from_str(get_struct(core)))
+    """Whether the core has biphytanyl chains (tetraethers) that can be unsaturated (the chains of archaeols and
+    quinones get their double bonds with core_chains)"""
+    return not default_isoprenoid_chains(core) and max_core_modifications(core, 'double_bonds') > 0
 
 
 @lru_cache(maxsize=None)
 def max_core_hydroxy(core: str) -> int:
-    """Number of hydroxyl groups the rule can add to the core (C3 of its ether-bound isoprenoid chains)"""
-    return n_hydroxy_positions(mol_from_str(get_struct(core)))
+    """Number of hydroxyl groups the rule can add to the core (see isoprenoid_blocks.CORE_MODIFICATION_SITES)"""
+    return max_core_modifications(core, 'hydroxy')
 
 
 @lru_cache(maxsize=None)
 def max_core_methyls(core: str) -> int:
-    """Number of methyl groups the rule can add to the core (C13 of its biphytanyl chains)"""
-    return n_methyl_positions(mol_from_str(get_struct(core)))
+    """Number of methyl groups the rule can add to the core (see isoprenoid_blocks.CORE_MODIFICATION_SITES)"""
+    return max_core_modifications(core, 'methyls')
 
 
 def _rings(rings: str) -> str:
@@ -507,7 +506,7 @@ class SingleIPLFrame(_StructureFrame):
         self.core_chains_hint = ttk.Label(inputs, textvariable=self.core_chains_hint_var, foreground='gray',
                                           justify='left', wraplength=320)
         self.core_chains_hint.grid(row=5, column=0, columnspan=2, sticky='w', padx=PAD)
-        # modifications of the isoprenoid chains of the core, placed by rules (see isoprenoid_chains.py)
+        # modifications of the isoprenoid chains of the core, placed by rules (see isoprenoid_blocks.py)
         modifications = ttk.Frame(inputs)
         modifications.grid(row=6, column=0, columnspan=2, sticky='w')
         self.rings_cb = _labeled(modifications, 0, 'Rings',

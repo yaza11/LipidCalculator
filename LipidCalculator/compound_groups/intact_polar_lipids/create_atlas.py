@@ -11,18 +11,18 @@ Create an SQLite database (atlas) that contains IPL compounds with the following
 
 COMPOUNDS
 =========
-All combinations of heads and cores (package.json) within the limits of AtlasSettings:
-- cores with chain attachment points (DAG, DEG, AEG, CER, DGTS, CAR, CE, ...): without head group and, if the core can
-  take one, with every head group, chains as sum compositions (e.g. PC 34:1), per chain between chain_carbons and
-  with up to max_chain_double_bonds (and at most (carbons - 4) / 3 double bonds per chain, methylene-interrupted).
-  The sum composition is split over the attachment points like ipl_automatic_bonds does, sphingolipids are given with
-  an 18 carbon sphingoid base (lipidmaps.split_sphingoid_sum), so their names are at the species level
-- archaeol (AR): every head group, isoprenoid chains of archaeol_chains carbons with 0 to (carbons / 5) double bonds
-  each, hydroxyl groups of archaeol_hydroxy
-- tetraethers (cores with two attachment points but no chains, e.g. GDGT0, BDGT2, GMGT1, GDD0): every head group,
-  the core modifications of tetraether_double_bonds x tetraether_hydroxy x tetraether_methyls; the unmodified cores are
-  also combined with a second head group (tetraether_second_heads, the ones that occur in the ArchLips library)
-- quinones: isoprenoid side chains of quinone_units isoprene units with 0 to all of them unsaturated
+All combinations of cores, head groups and chains that the rules of assembly_rules.json allow (see assembly.py; the
+categories are those of the families of the rules):
+- cores with fatty chain sites (DAG, DEG, AEG, CER, CAR, CE, ...): without head group and with every head group,
+  chains as sum compositions (e.g. PC 34:1), per chain 12-24 carbons with up to 6 double bonds (methylene-interrupted).
+  The sum composition is split over the chain sites like ipl_automatic_bonds does, sphingolipids are given with an 18
+  carbon sphingoid base (lipidmaps.split_sphingoid_sum), so their names are at the species level
+- archaeols: every head group, isoprenoid chains of 20 or 25 carbons with up to one double bond per isoprene unit,
+  0 or 1 hydroxyl group
+- tetraethers (GDGT, BDGT, PDGT, GMGT, GTGT, GDD, BDD, PDD with the ring patterns of package.json): every head group,
+  modifications of the whole core (0-2 double bonds, 0-1 hydroxyl group); the unmodified cores are also combined with
+  a second head group (the ones that occur in the ArchLips library)
+- quinones: side chains of 1-14 isoprene units with 0 to all of them unsaturated
 - all other cores (carotenoids, cardiolipin analogues, ...) as they are, with every head group if they can take one
 Combinations that cannot be built (e.g. hydroxyl group on a fully unsaturated chain) are listed in the table failures.
 
@@ -48,12 +48,11 @@ TABLES
   groups)', see tetraether_class; otherwise empty),
   lm_taxonomy (NCBI taxonomy IDs) and lm_citations (PubMed IDs) of the records with the same structure
 - failures: combinations that could not be built, with the error
-- settings: the settings used to create the atlas
+- settings: the rules used to create the atlas, the library, LMSD and the date
 
     python -m LipidCalculator.compound_groups.intact_polar_lipids.create_atlas atlas.db [--library lib.sqlite]
 """
 import argparse
-import itertools
 import json
 import logging
 import multiprocessing
@@ -62,7 +61,6 @@ import re
 import sqlite3
 import warnings
 from collections import Counter, defaultdict
-from dataclasses import dataclass, asdict
 from functools import lru_cache
 from datetime import datetime
 from typing import Iterator
@@ -71,16 +69,15 @@ from rdkit import Chem, RDLogger
 from tqdm import tqdm
 
 from LipidCalculator.compound_groups.intact_polar_lipids.archlips_cores import TETRAETHER_FAMILIES
-from LipidCalculator.compound_groups.intact_polar_lipids.chains import Chain, max_double_bonds, spread
-from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import IPL_PIECES, HEAD_GROUPS, \
-    CORE_GROUPS, chain_targets, n_head_attachments, pieces_of, get_smiles
+from LipidCalculator.compound_groups.intact_polar_lipids.assembly import RULES_PATH, Rules
+from LipidCalculator.compound_groups.intact_polar_lipids.chains import Chain, spread
+from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import HEAD_GROUPS, chain_targets, \
+    pieces_of, get_smiles
 from LipidCalculator.compound_groups.kendrick_mass_defects import kendrick_mass, kendrick_mass_defect, nominal_mass
 from LipidCalculator.compound_groups.lmsd import FIELDS, LMSD
-from LipidCalculator.nomenclature import Lipid, all_names
-from LipidCalculator.nomenclature.archlips import TETRAETHER_PIECE
-from LipidCalculator.nomenclature.canonical import core_equivalent, head_aliases
-from LipidCalculator.nomenclature.lipidmaps import SPHINGO_CORES, sphingoid_base, sphingoid_base_double_bonds, \
-    sphingoid_core, split_sphingoid_sum
+from LipidCalculator.nomenclature import Lipid, all_names, archlips, lipidmaps
+from LipidCalculator.nomenclature.archlips import head_abbreviation
+from LipidCalculator.nomenclature.lipid import NotSupported
 from LipidCalculator.nomenclature.shorthand import normalize as normalize_shorthand
 from LipidCalculator.nomenclature.vocabulary import BACKBONES
 
@@ -96,153 +93,12 @@ LMSD_PATH: str = os.environ.get('LIPIDCALCULATOR_LMSD', r"C:\Users\Yannick Zande
 NAME_CONVENTIONS: tuple[str, ...] = ('standard', 'pieces', 'blocks', 'archlips', 'lipidmaps', 'trivial')
 
 
-@dataclass(frozen=True)
-class AtlasSettings:
-    """Limits of the combinations (see the module docstring)"""
-    # chains of cores with attachment points, per chain
-    chain_carbons: tuple[int, int] = (12, 24)
-    max_chain_double_bonds: int = 6
-    # hydroxyl groups (without position) of the sum composition
-    chain_hydroxy: tuple[int, ...] = (0,)
-    # archaeol: carbons of the isoprenoid chains and hydroxyl groups
-    archaeol_chains: tuple[int, ...] = (20, 25)
-    archaeol_hydroxy: tuple[int, ...] = (0, 1)
-    # tetraethers: modifications of the biphytanyl chains
-    tetraether_double_bonds: tuple[int, ...] = (0, 1, 2)
-    tetraether_hydroxy: tuple[int, ...] = (0, 1)
-    tetraether_methyls: tuple[int, ...] = (0,)
-    # second head groups (other glycerol) of the unmodified tetraethers, those of the ArchLips library
-    tetraether_second_heads: tuple[str, ...] = (
-        '1G', '2G', 'P', 'PG', 'PE', 'PS', 'PGly', 'Gly-PG', 'MeO', 'Sulfo-2Gly', 'NAcGly', 'NGly', 'GluA', 'G-2Gly',
-        'Calditol'
-    )
-    # quinones: isoprene units of the side chain
-    quinone_units: tuple[int, int] = (1, 14)
-    # head groups, all of package.json if None
-    heads: tuple[str, ...] | None = None
-
-
 # ---------------------------------------------------------------------------------------------------------------------
 # combinations
 # ---------------------------------------------------------------------------------------------------------------------
-def _sum_compositions(n_chains: int, settings: AtlasSettings, min_double_bonds: int = 0
-                      ) -> Iterator[tuple[int, int, int]]:
-    """carbons, double bonds and hydroxyl groups of all chains together, at least the double bonds of the pieces"""
-    c_min, c_max = settings.chain_carbons
-    for carbons in range(n_chains * c_min, n_chains * c_max + 1):
-        max_db = min(n_chains * settings.max_chain_double_bonds, max_double_bonds(carbons, n_chains))
-        for double_bonds in range(min_double_bonds, max_db + 1):
-            for hydroxy in settings.chain_hydroxy:
-                yield carbons, double_bonds, hydroxy
-
-
-def _chain_lipids(heads: tuple[str, ...], core: str, targets: list[tuple[int, int]], settings: AtlasSettings
-                  ) -> Iterator[Lipid]:
-    """targets: carbons and double bonds contained in the pieces for each chain attachment point"""
-    n_chains = len(targets)
-    for carbons, double_bonds, hydroxy in _sum_compositions(n_chains, settings, sum(db for _, db in targets)):
-        if core in SPHINGO_CORES and n_chains == 2:
-            # sphingoid base and N-acyl chain like LIPID MAPS names (e.g. Cer 18:1;O2/16:0)
-            (c_sph, db_sph), (c_acyl, db_acyl) = split_sphingoid_sum(carbons, double_bonds)
-            if sphingoid_core(sphingoid_base(core).n_oxygens, db_sph, '') != core:
-                # the name would be read as another sphingoid base (e.g. 18:1;O2 is sphingosine, not sphinganine), so
-                # the sphingoid base keeps the double bonds of the core and the others go to the N-acyl chain
-                db_sph = sphingoid_base_double_bonds(core)
-                db_acyl = double_bonds - db_sph
-                if db_acyl > max(c_acyl - 2, 0):
-                    continue
-            chains = (Chain(c_sph, db_sph), Chain(c_acyl, db_acyl, hydroxy=hydroxy))
-        else:
-            chains = (Chain(carbons, double_bonds, hydroxy=hydroxy),)
-        yield Lipid(heads, core, tuple(map(str, chains)))
-
-
-def _archaeol_chains(settings: AtlasSettings) -> Iterator[str]:
-    """e.g. 20:0_20:0, 20:0_25:1, ..., each chain with up to one double bond per isoprene unit"""
-    chains = [(c, db) for c in settings.archaeol_chains for db in range(c // 5 + 1)]
-    for (c1, db1), (c2, db2) in itertools.combinations_with_replacement(chains, 2):
-        yield f'{c1}:{db1}_{c2}:{db2}'
-
-
-def _core_supports(core: str, double_bonds: int = 0, hydroxy: int = 0, methyls: int = 0,
-                   core_chains: str | None = None) -> bool:
-    """Whether the modifications can be applied to the core (e.g. not to cores without biphytanyl chains or hydroxyl
-    groups on unsaturated chains)"""
-    try:
-        Lipid((), core, core_chains=core_chains, core_double_bonds=double_bonds, core_hydroxy=hydroxy,
-              core_methyls=methyls).mol()
-        return True
-    except Exception:
-        return False
-
-
-@lru_cache(maxsize=None)
-def _is_symmetric(core: str) -> bool:
-    """Whether swapping two (different) head groups gives the same molecule"""
-    try:
-        return Chem.MolToInchiKey(Lipid(('PG', '1G'), core).mol()) == \
-            Chem.MolToInchiKey(Lipid(('1G', 'PG'), core).mol())
-    except Exception:
-        return False
-
-
-def iter_lipids(settings: AtlasSettings = AtlasSettings()) -> Iterator[tuple[str, Lipid]]:
-    """(category, lipid) of all combinations"""
-    heads: list[str] = list(settings.heads) if settings.heads is not None else \
-        list(pieces_of(HEAD_GROUPS))
-    heads = [h for h in heads if h not in head_aliases()]
-    head_smiles: dict[str, str] = pieces_of(HEAD_GROUPS)
-    head_targets: dict[str, list[tuple[int, int]]] = {h: chain_targets(head_smiles[h]) for h in heads}
-    # head groups with chains (Acyl, AHex, ...) only on cores with chains, otherwise their chain would stay empty
-    heads_without_chains = [h for h in heads if not head_targets[h]]
-    second_heads = [head_aliases().get(h, h) for h in settings.tetraether_second_heads if h in head_smiles]
-    second_heads = [h for h in dict.fromkeys(second_heads) if not chain_targets(head_smiles[h])]
-
-    for group in CORE_GROUPS:
-        for entry in IPL_PIECES[group]:
-            core, smiles = entry['abbreviation'], entry['SMILES']
-            if core_equivalent(core):  # a head group on another core (e.g. DGTS = TMHS DAG)
-                continue
-            core_targets = chain_targets(smiles)
-            n_attachments = n_head_attachments(smiles)
-            usable = heads if core_targets else heads_without_chains
-            head_options: list[tuple[str, ...]] = [()] + ([(h,) for h in usable] if n_attachments else [])
-
-            if core_targets:
-                for hs in head_options:
-                    targets = core_targets + [t for h in hs for t in head_targets[h]]
-                    for lipid in _chain_lipids(hs, core, targets, settings):
-                        yield 'chain lipids', lipid
-            elif core == 'AR':
-                variants = [(chains, oh) for chains in _archaeol_chains(settings) for oh in settings.archaeol_hydroxy
-                            if not oh or _core_supports(core, hydroxy=oh, core_chains=chains)]
-                for hs in head_options:
-                    for chains, oh in variants:
-                        yield 'archaeols', Lipid(hs, core, core_chains=chains, core_hydroxy=oh)
-            elif n_attachments >= 2 and TETRAETHER_PIECE.fullmatch(core):
-                modifications = itertools.product(settings.tetraether_double_bonds, settings.tetraether_hydroxy,
-                                                  settings.tetraether_methyls)
-                for db, oh, me in modifications:
-                    if (db, oh, me) != (0, 0, 0) and not _core_supports(core, db, oh, me):
-                        continue
-                    for hs in head_options:
-                        yield 'tetraethers', Lipid(hs, core, core_double_bonds=db, core_hydroxy=oh,
-                                                   core_methyls=me)
-                # unmodified cores with two head groups
-                symmetric = _is_symmetric(core)
-                for h1, h2 in itertools.product(usable, second_heads):
-                    # swapped head groups are the same molecule on symmetric cores (e.g. GDGT0)
-                    if symmetric and h1 in second_heads and second_heads.index(h1) > second_heads.index(h2):
-                        continue
-                    yield 'tetraethers', Lipid((h1, h2), core)
-            elif group == 'quinones':
-                u_min, u_max = settings.quinone_units
-                for units in range(u_min, u_max + 1):
-                    for db in range(units + 1):
-                        yield 'quinones', Lipid((), core, core_chains=f'{units}:{db}')
-            else:
-                for hs in head_options:
-                    yield group, Lipid(hs, core)
+def iter_lipids(rules: Rules | None = None) -> Iterator[tuple[str, Lipid]]:
+    """(category, lipid) of all combinations that the rules allow (assembly_rules.json, see assembly.py)"""
+    yield from (rules or Rules.load()).walk()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -323,14 +179,21 @@ def compound_row(category: str, lipid: Lipid) -> dict:
     )
     if row['other_elements'] == '{}':
         row['other_elements'] = None
+    row.update(open_aspects=None, representative_aspects=None)
+    try:
+        from LipidCalculator.nomenclature import levels
+        row['open_aspects'] = ', '.join(sorted(levels.open_aspects(lipid))) or None
+        row['representative_aspects'] = json.dumps(levels.representative_aspects(lipid)) or None
+    except Exception as e:
+        logger.info(f'aspects of {lipid} failed: {e}')
     return row
 
 
-def _build(job: tuple[str, Lipid]) -> tuple[bool, dict]:
+def _build(job: tuple[str, Lipid, str | None]) -> tuple[bool, dict]:
     """Worker: (True, row) or (False, failure)"""
-    category, lipid = job
+    category, lipid, attested = job
     try:
-        return True, compound_row(category, lipid)
+        return True, compound_row(category, lipid) | dict(attested_sources=attested)
     except Exception as e:
         from LipidCalculator.nomenclature import pieces
         return False, dict(category=category, pieces=pieces.name(lipid), error=f'{type(e).__name__}: {e}'[:500])
@@ -372,6 +235,32 @@ def library_name_keys(name: str) -> list[tuple[str, str]]:
         if m := _ISOMER.match(key):
             keys.append((m[1], 'name (isomer)'))
     return keys
+
+
+# names created with LipidCalculator, e.g. 'PG-DAG 37:3; [M+NH4]+; PG-DAG(11:0/26:3)'
+GENERATED_NAME = re.compile(r'^(?P<head>[\w-]+?)-(?P<core>DAG|AEG|DEG)\s(?P<n>\d+):(?P<db>\d+);\s*\[[^\]]*\][+-]?'
+                            r'(?:;\s*[\w-]+\((?P<n1>\d+):(?P<db1>\d+)/(?P<n2>\d+):(?P<db2>\d+)\))?$')
+
+
+def library_lipid(name: str) -> Lipid:
+    """Lipid of a database name (ArchLips names, MS-DIAL names or names generated with LipidCalculator), raises
+    NotSupported"""
+    # isotopologues have the same formula
+    name = re.sub(r'\[M\+\d\]$', '', name)
+    # e.g. 'MK8:8; [M+NH4]+; MK(8:8)', the last part is the lipid name
+    if (m := re.fullmatch(r'[^;]+;\s*\[[^\]]*\][+-]?;\s*(?P<lipid>[^;]+)', name)) and not GENERATED_NAME.match(name):
+        name = m['lipid'].strip()
+    if m := GENERATED_NAME.match(name):
+        heads = () if m['head'] == 'C' else (head_abbreviation(m['head']),)
+        if m['n1'] is not None:
+            chains = (f'C{m["n1"]}:{m["db1"]}', f'C{m["n2"]}:{m["db2"]}')
+        else:
+            chains = (f'C{m["n"]}:{m["db"]}',)
+        return Lipid(heads, m['core'], chains, family='LipidCalculator')
+    try:
+        return archlips.parse(name)
+    except NotSupported:
+        return lipidmaps.parse(name)
 
 
 def source_label(annotation_type: str | None, reference: str | None) -> str:
@@ -450,6 +339,9 @@ COMPOUND_COLUMNS: dict[str, str] = {
     'other_elements': 'TEXT', 'DBE': 'REAL', 'AI': 'REAL', 'AI_mod': 'REAL', 'KM': 'REAL', 'KMD': 'REAL',
     'KMD_nominal': 'REAL', 'smiles': 'TEXT', 'inchi': 'TEXT', 'inchikey': 'TEXT', 'sources': 'TEXT',
     'refs': 'TEXT',
+    # aspects of the structure that the name leaves open and those that are only representative (aspect -> reason, see
+    # nomenclature/levels.py), sources that attest the combination (see attestation.py)
+    'open_aspects': 'TEXT', 'representative_aspects': 'TEXT', 'attested_sources': 'TEXT',
     # LIPID MAPS: name in the current shorthand notation (Goslin) and as sum composition (like the LMSD abbreviation),
     # classification (and where it comes from), organisms (NCBI taxonomy IDs) and citations (PubMed IDs) of the
     # LMSD records with the same structure
@@ -498,18 +390,42 @@ def _insert(con: sqlite3.Connection, table: str, rows: list[dict]) -> None:
                     [tuple(r[c] for c in columns) for r in rows])
 
 
-def generate_compounds(con: sqlite3.Connection, settings: AtlasSettings, n_workers: int, limit: int | None = None,
+def _attested_sources(rules: Rules, lipids: list[Lipid]) -> list[str | None]:
+    """Sources (comma separated) of the attested path of each lipid, None if it is not attested or no attestation is
+    available"""
+    from LipidCalculator.compound_groups.intact_polar_lipids.attestation import ATTESTED_PATH, Attestation,         AttestedRules, path_of
+    if isinstance(rules, AttestedRules):
+        attestation = rules.attestation
+    elif os.path.exists(ATTESTED_PATH):
+        attestation = Attestation.load()
+    else:
+        return [None] * len(lipids)
+    if attestation.chain_mode != rules.chain_mode:
+        return [None] * len(lipids)
+    plain = Rules(rules.data, rules.chain_mode)
+    out = []
+    for lipid in lipids:
+        path = path_of(plain, lipid)
+        found = None if isinstance(path, str) else attestation.paths.get(path)
+        out.append(', '.join(sorted(found)) if found else None)
+    return out
+
+
+def generate_compounds(con: sqlite3.Connection, rules: Rules, n_workers: int, limit: int | None = None,
                        batch_size: int = 2000) -> None:
     """Build all combinations that are not in the database yet and write them"""
     from LipidCalculator.nomenclature import pieces
     done = {r[0] for r in con.execute('SELECT name_pieces FROM compounds UNION SELECT pieces FROM failures')}
     jobs = {}
-    for cat, lipid in iter_lipids(settings):  # pieces are canonical (Lipid), so equal lipids have the same name
+    for cat, lipid in iter_lipids(rules):  # pieces are canonical (Lipid), so equal lipids have the same name
         if (key := pieces.name(lipid)) not in done:
             jobs.setdefault(key, (cat, lipid))
     jobs = list(jobs.values())
     jobs = jobs[:limit] if limit is not None else jobs
-    print(f'{len(jobs)} compounds to build ({len(done)} done before), {Counter(c for c, _ in jobs)}')
+    # the sources that attest each compound (see attestation.py), if the attested combinations are available
+    attested = _attested_sources(rules, [lipid for _, lipid in jobs])
+    jobs = [(cat, lipid, src) for (cat, lipid), src in zip(jobs, attested)]
+    print(f'{len(jobs)} compounds to build ({len(done)} done before), {Counter(c for c, _, _ in jobs)}')
 
     rows, failures = [], []
 
@@ -701,14 +617,15 @@ def summarize_sources(con: sqlite3.Connection) -> None:
     con.commit()
 
 
-def create_atlas(path_db: str, settings: AtlasSettings = AtlasSettings(), library: str | None = REFERENCE_LIBRARY,
+def create_atlas(path_db: str, rules: Rules | None = None, library: str | None = REFERENCE_LIBRARY,
                  lmsd: str | None = LMSD_PATH, n_workers: int | None = None, overwrite: bool = False,
                  limit: int | None = None) -> None:
     """
     Create (or complete) the atlas at path_db. An existing atlas is completed with the missing combinations (e.g.
-    after an interruption or with extended settings), unless overwrite is set. The library and LIPID MAPS matches are
+    after an interruption or with extended rules), unless overwrite is set. The library and LIPID MAPS matches are
     rewritten.
 
+    rules: which pieces are combined (default: assembly_rules.json)
     library: msIO database of the reference library (None: no lookups)
     lmsd: SDF of the LIPID MAPS Structure Database (None: no LIPID MAPS information)
     n_workers: processes for building the compounds (default: all CPUs but one)
@@ -718,18 +635,21 @@ def create_atlas(path_db: str, settings: AtlasSettings = AtlasSettings(), librar
         os.remove(path_db)
     if n_workers is None:
         n_workers = max(1, (os.cpu_count() or 2) - 1)
+    rules = rules or Rules.load()
     _quiet()
     with sqlite3.connect(path_db) as con:
         con.executescript(SCHEMA)
         _migrate(con)
-        generate_compounds(con, settings, n_workers, limit)
+        generate_compounds(con, rules, n_workers, limit)
         if library is not None:
             match_library(con, ReferenceLibrary(library))
         if lmsd is not None:
             match_lmsd(con, LMSD(lmsd))
         summarize_sources(con)
         con.executemany('INSERT OR REPLACE INTO settings VALUES (?, ?)', [
-            ('settings', json.dumps(asdict(settings))),
+            ('rules', json.dumps(rules.data)),
+            ('attestation', json.dumps(dict(sources=sorted(rules.sources) if rules.sources else 'all',
+                                            relax=sorted(rules.relax))) if hasattr(rules, 'relax') else 'none'),
             ('library', library or ''),
             ('lmsd', lmsd or ''),
             ('created', datetime.now().isoformat(timespec='seconds')),
@@ -744,6 +664,13 @@ def create_atlas(path_db: str, settings: AtlasSettings = AtlasSettings(), librar
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('path_db', nargs='?', default=r'C:\Users\Yannick Zander\Downloads\temp_maspim\atlas.db')
+    parser.add_argument('--rules', default=RULES_PATH, help='rules of the combinations (see assembly.py)')
+    parser.add_argument('--attested', action='store_true',
+                        help='only attested combinations (strict mode, see attestation.py)')
+    parser.add_argument('--sources', nargs='+', default=None,
+                        help='sources that attest a combination (default: all), e.g. LMSD MSMS-Public')
+    parser.add_argument('--relax', nargs='+', default=(), choices=('heads', 'chains', 'modifications'),
+                        help='with --attested: these steps from the rules (relaxed mode)')
     parser.add_argument('--library', default=REFERENCE_LIBRARY, help='reference library (msIO sqlite database)')
     parser.add_argument('--no-library', action='store_true', help='skip the lookups in the reference library')
     parser.add_argument('--lmsd', default=LMSD_PATH, help='LIPID MAPS Structure Database (SDF)')
@@ -753,6 +680,10 @@ if __name__ == '__main__':
     parser.add_argument('--limit', type=int, default=None, help='build at most this many compounds (testing)')
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format='%(message)s')
-    create_atlas(args.path_db, library=None if args.no_library else args.library,
+    rules = Rules.load(args.rules)
+    if args.attested:
+        from LipidCalculator.compound_groups.intact_polar_lipids.attestation import Attestation, AttestedRules
+        rules = AttestedRules(rules, Attestation.load(), sources=args.sources, relax=args.relax)
+    create_atlas(args.path_db, rules, library=None if args.no_library else args.library,
                  lmsd=None if args.no_lmsd else args.lmsd, n_workers=args.workers,
                  overwrite=args.overwrite, limit=args.limit)

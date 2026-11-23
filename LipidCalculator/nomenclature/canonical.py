@@ -16,7 +16,8 @@ import itertools
 from collections import Counter
 from functools import lru_cache
 
-from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import HEAD_GROUPS, CORE_GROUPS,     CHAIN_PLACEHOLDERS, PLACEHOLDER_ELEMENTS, pieces_of
+from LipidCalculator.compound_groups.intact_polar_lipids.pieces_from_json import HEAD_GROUPS, CORE_GROUPS, \
+    CHAIN_PLACEHOLDERS, PLACEHOLDER_ELEMENTS, pieces_of
 from LipidCalculator.nomenclature.lipid import NotSupported
 
 # spelling used for head group aliases (ArchLips mostly writes Ac-, not AC-)
@@ -33,7 +34,11 @@ def _key(mol) -> str:
 
 @lru_cache(maxsize=None)
 def _pieces() -> dict[str, tuple[str, str]]:
-    """abbreviation -> (group, SMILES) of package.json"""
+    """
+    Generate a dictonary mapping abbreviations of heads and cores to
+
+    abbreviation -> (group, SMILES) of package.json
+    """
     return {a: (g, smiles) for g in HEAD_GROUPS + CORE_GROUPS for a, smiles in pieces_of((g,)).items()}
 
 
@@ -72,6 +77,7 @@ def head_aliases() -> dict[str, str]:
 
 
 def _build_key(names: list[str]) -> str | None:
+    """Build the molecule from the pieces and get the Inchkey (if possible, otherwise return None)"""
     from LipidCalculator.compound_groups.intact_polar_lipids.generate_ipl import ipl_automatic_bonds
     try:
         return _key(ipl_automatic_bonds(names, split_chain=False, sort_chains=False))

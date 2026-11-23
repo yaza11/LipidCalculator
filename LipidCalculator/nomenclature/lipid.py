@@ -62,6 +62,10 @@ class Lipid:
     isomer: str | None = None
     # lipid class of the name it was parsed from (e.g. 'archaeol', 'tetraether', 'MS-DIAL PC'), not part of the identity
     family: str = field(default='', compare=False)
+    # aspects of the structure that the name it was parsed from leaves open beyond what the building blocks show, e.g.
+    # {'sn positions'} for PC 16:0_18:1 or {'chain distribution'} for SM 34:1;O2 (see levels.py), not part of the
+    # identity
+    unspecified: frozenset[str] = field(default=frozenset(), compare=False)
 
     def __post_init__(self):
         # accept a single head group as str, lists and chains without C
