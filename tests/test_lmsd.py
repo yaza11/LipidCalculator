@@ -17,16 +17,15 @@ Usage with pytest (random sample, skipped if the SDF is not available):
     pytest tests/test_lmsd.py
 """
 import argparse
-import logging
 import os
 import sys
 import time
-import warnings
 from multiprocessing import Pool
 
 import pandas as pd
-from rdkit import Chem, RDLogger
+from rdkit import Chem
 
+from LipidCalculator.logging_utils import default_workers, quiet
 from LipidCalculator.databases.lmsd import candidate_names, read_sdf
 from tests.test_ipl_library import normalized_formula
 
@@ -93,23 +92,17 @@ def check_record(record: dict) -> dict:
     return row | (dict(status='build error', error=error) if error else dict(status='not supported'))
 
 
-def _init_worker() -> None:
-    warnings.simplefilter('ignore')
-    RDLogger.DisableLog('rdApp.*')
-    logging.disable(logging.WARNING)
-
-
 def run(path: str, workers: int = None, sample: int = None, seed: int = 0, verbose: bool = True) -> pd.DataFrame:
     """Check all (or a random sample of) records in parallel, one row per record"""
     t0 = time.time()
     records = read_sdf(path)
     if sample is not None and sample < len(records):
         records = pd.Series(records).sample(sample, random_state=seed).tolist()
-    workers = workers or max(os.cpu_count() - 1, 1)
+    workers = workers or default_workers()
     if verbose:
         print(f'checking {len(records)} LMSD records with {workers} workers')
     rows = []
-    with Pool(workers, initializer=_init_worker) as pool:
+    with Pool(workers, initializer=quiet) as pool:
         for i, row in enumerate(pool.imap_unordered(check_record, records, chunksize=100), start=1):
             rows.append(row)
             if verbose and i % 10_000 == 0:

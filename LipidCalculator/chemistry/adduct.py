@@ -61,9 +61,6 @@ def _parse_adduct_composition(ipt: str) -> tuple[int, int, Composition]:
     return multiplicity, isotope, composition
 
 
-# SIMPLIFY: coercion str | Adduct is repeated in isotopes/pattern.py, isotopes/score.py and
-#   formulas/precursor_fragments.py; add Adduct.from_any (like Composition.from_any) and a name property for the
-#   getattr(adduct, "adduct", None) or repr(adduct) idiom
 class Adduct:
     charge: int = None
     multiplicity: int = None
@@ -129,6 +126,16 @@ class Adduct:
         new.adduct = adduct
         return new
 
+    @classmethod
+    def from_any(cls, x: 'str | Adduct') -> Self:
+        """Adduct of an Adduct (returned as is) or a string"""
+        return x if isinstance(x, Adduct) else cls(x)
+
+    @property
+    def name(self) -> str:
+        """The adduct string as given (standardized, e.g. H+ --> [M+H]+) or, if there is none, the repr"""
+        return getattr(self, 'adduct', None) or repr(self)
+
     def copy(self):
         return Adduct.from_props(self.multiplicity, self.charge, self.composition.copy(), self.adduct)
 
@@ -179,8 +186,7 @@ class Adduct:
         molecule = Composition.from_any(molecule)
         ion = molecule * self.multiplicity + self.composition
         if any(count < 0 for el, count in ion.composition.items() if el not in ('+', '-')):
-            adduct_name = getattr(self, "adduct", None) or self
-            raise ValueError(f'adduct {adduct_name} cannot be formed from {hill_formula(molecule)}')
+            raise ValueError(f'adduct {self.name} cannot be formed from {hill_formula(molecule)}')
         return ion
 
     def mz(self, molecule) -> float:
@@ -203,7 +209,7 @@ def ion_table(molecules, adducts: Iterable[str | Adduct] = ('[M+H]+', '[M+NH4]+'
         items = [(str(molecules), molecules)]
     else:
         items = [(str(m), m) for m in molecules]
-    adducts = [a if isinstance(a, Adduct) else Adduct(a) for a in adducts]
+    adducts = [Adduct.from_any(a) for a in adducts]
     rows = []
     for name, molecule in items:
         composition = Composition.from_any(molecule)
@@ -212,7 +218,7 @@ def ion_table(molecules, adducts: Iterable[str | Adduct] = ('[M+H]+', '[M+NH4]+'
                 ion = adduct.ion_composition(composition)
             except ValueError:
                 continue
-            rows.append(dict(name=name, adduct=getattr(adduct, 'adduct', None) or repr(adduct),
+            rows.append(dict(name=name, adduct=adduct.name,
                              formula=hill_formula(ion, with_charge=True), mz=adduct.mass_to_mz(composition.mass)))
     return pd.DataFrame(rows, columns=['name', 'adduct', 'formula', 'mz'])
 

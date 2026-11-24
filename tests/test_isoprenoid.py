@@ -9,9 +9,9 @@ from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_core_s
     UNSATURATION
 from LipidCalculator.structures.isoprenoid.cores import ISOPRENOID_SPEC_RE, isoprenoid_spec_mol, \
     add_core_modifications, parse_isoprenoid_spec, format_isoprenoid_spec
-from LipidCalculator.structures.isoprenoid.recognize import recognize_smiles
 from LipidCalculator.structures.lipid import Lipid
 from LipidCalculator.structures.placeholders import remove_placeholder_atoms
+from scripts.isoprenoid_recognize import recognize_smiles
 
 # ArchLips isomers with one kind of modification (e.g. Di-uns-GDGT-2a, not Di-uns-OH-...) that add_core_modifications
 # reproduces from the unmodified isomer (at least, as measured when CORE_MODIFICATION_SITES was chosen)

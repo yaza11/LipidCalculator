@@ -8,13 +8,11 @@ from isoprene units with the positions of their modifications (isoprenoid/cores.
 GDGT(40:0(cp7)_40:0(cp7'))), structures that cannot be described like this as SMILES. They can be used as core pieces:
 head groups bond to the free primary OH groups, those of the polyols first, then those at chain ends.
 
-The table is created from the ArchLips spectral library (msp) with
-    python -m LipidCalculator.structures.isoprenoid.archlips_cores path/to/Archlips_Full_spectral_library.msp
+The table is created from the ArchLips spectral library (msp) with scripts/import_archlips_cores.py.
 """
 import json
 import os
 import re
-import sys
 from functools import lru_cache
 
 from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, isoprenoid_spec_mol, \
@@ -24,15 +22,14 @@ from LipidCalculator.structures.placeholders import add_head_placeholder, placeh
 PATH_TABLE: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data',
                                'archlips_cores.json')
 UNSATURATION: dict[str, int] = {'Mono': 1, 'Di': 2, 'Tri': 3, 'Tetra': 4, 'Penta': 5, 'Hexa': 6, 'Hepta': 7, 'Octa': 8}
-# ArchLips cores with a structure that is not used: GDGT-Cren is antiparallel, crenarchaeol has parallel glycerols
-# (Holzheimer et al. 2021), ArchLips names map to the pieces.json piece GDGT5 instead
-EXCLUDED: set[str] = {'GDGT-Cren'}
 TETRAETHER_FAMILIES: list[str] = ['GDGT', 'BDGT', 'PDGT', 'GDD', 'BDD', 'PDD', 'GTGT', 'GMGT']
 # e.g. Di-uns-Homo-Me-OH-GDGT-2a: unsaturation, methylation, hydroxylation, family, number of rings and isomer
 CORE_NAME = re.compile(
     r'(?:(?P<uns>' + '|'.join(UNSATURATION) + r')-uns-)?(?P<homo>Homo-\d?Me-)?(?P<oh>\d?OH-)?'
     r'(?P<family>' + '|'.join(TETRAETHER_FAMILIES) + r')-(?P<rings>\d|[Cc]ren)(?P<isomer>[a-z]?(?:_\d+)?)'
 )
+# tetraether pieces of pieces.json, e.g. GDGT0, GDD-Cren, GDGT5' (antiparallel regioisomer of crenarchaeol)
+TETRAETHER_PIECE = re.compile(r'(?P<family>' + '|'.join(TETRAETHER_FAMILIES) + r')-?(?P<rings>\d|Cren)(?P<prime>\'?)')
 
 
 @lru_cache(maxsize=None)
@@ -97,52 +94,63 @@ def _placeholders_at_primary_oh(smiles: str) -> str:
     return placeholder_smiles(out)
 
 
-def smiles_to_isoprenoid_spec(smiles: str) -> str:
-    """Spec of isoprenoid/cores.py that builds the structure (verified), the SMILES if there is none"""
+def _rings(rings: str) -> str:
+    """Number of rings, crenarchaeols (4 cyclopentane and 1 cyclohexane rings) have 5"""
+    return '5' if rings.lower() == 'cren' else rings
+
+
+@lru_cache(maxsize=None)
+def tetraether_isomers() -> dict[tuple[str, str], list[str]]:
+    """(family, rings) --> unmodified ArchLips cores (the regioisomers) and core pieces with other structures (e.g.
+    GDGT5' with a parallel glycerol), e.g. ('GDGT', '5') --> [GDGT-5a, GDGT-5b, GDGT-Cren, GDGT5, GDGT5'] (cached, do
+    not modify)"""
+    import warnings
     from rdkit import Chem
-    from LipidCalculator.structures.placeholders import remove_placeholder_atoms
-    from LipidCalculator.structures.isoprenoid.recognize import NotRecognized, \
-        recognize_smiles
+    from LipidCalculator.structures.build import build_lipid
+    from LipidCalculator.structures.pieces import ABBREVIATIONS, GROUPS
 
-    try:
-        spec = recognize_smiles(smiles)
-    except NotRecognized:
-        return smiles
-    rebuilt = _canonical(remove_placeholder_atoms(isoprenoid_spec_mol(spec)))
-    return spec if rebuilt == _canonical(Chem.MolFromSmiles(smiles)) else smiles
-
-
-# SIMPLIFY: one-off importer (with smiles_to_isoprenoid_spec and isoprenoid/recognize.py, which only it uses); could
-#   move to scripts/
-def build_table(path_msp: str, path_out: str = PATH_TABLE) -> dict[str, str]:
-    """Collect the head-group-free tetraether cores of an ArchLips msp library as specs of isoprenoid/cores.py (SMILES
-    for those that cannot be built from isoprene units)"""
-    from rdkit import Chem, RDLogger
-    RDLogger.DisableLog('rdApp.*')
-
-    # the order in which the polyols take head groups (heads=..., determined from the IPLs of the library, see
-    # isoprenoid.cores.CoreOptions) is kept for the cores whose structure did not change
-    previous = archlips_core_specs()
-    table: dict[str, str] = {}
-    name = None
-    with open(path_msp, encoding='utf-8', errors='replace') as f:
-        for line in f:
-            key, _, value = line.partition(':')
-            key = key.strip().lower()
-            if key == 'name':
-                name = value.strip()
-            elif key == 'smiles' and name and name not in table and CORE_NAME.fullmatch(name) \
-                    and name not in EXCLUDED:
-                table[name] = smiles_to_isoprenoid_spec(_canonical(Chem.MolFromSmiles(value.strip())))
-                old = previous.get(name, '')
-                if (m := re.fullmatch(r'(.+);(heads=[\d,]+)\)', old)) and m[1] + ')' == table[name]:
-                    table[name] = old
-    with open(path_out, 'w', encoding='utf-8') as f:
-        json.dump(dict(sorted(table.items())), f, indent=1)
-    for cached in (archlips_core_specs, archlips_cores, archlips_core_smiles):
-        cached.cache_clear()
-    return table
+    out: dict[tuple[str, str], list[str]] = {}
+    for name in archlips_cores():
+        m = CORE_NAME.fullmatch(name)
+        if m and not (m['uns'] or m['homo'] or m['oh']):
+            out.setdefault((m['family'], _rings(m['rings'])), []).append(name)
+    out = {key: sorted(names) for key, names in out.items()}
+    for piece in (p for p, group in zip(ABBREVIATIONS, GROUPS) if group == 'core lipids'):
+        if (key := tetraether_of(piece)) is None:
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            mol = build_lipid([piece])
+        Chem.RemoveStereochemistry(mol)
+        if Chem.MolToSmiles(mol) not in {archlips_cores()[name] for name in out.get(key, []) if is_archlips_core(name)}:
+            out.setdefault(key, []).append(piece)
+    return out
 
 
-if __name__ == '__main__':
-    print(f'{len(build_table(sys.argv[1]))} cores written to {PATH_TABLE}')
+def tetraether_of(core: str) -> tuple[str, str] | None:
+    """(family, rings) of an unmodified tetraether core, e.g. GDGT2 --> (GDGT, 2), GDGT-Cren --> (GDGT, 5)"""
+    if is_archlips_core(core):
+        m = CORE_NAME.fullmatch(core)
+        if m['uns'] or m['homo'] or m['oh']:
+            return None
+        return m['family'], _rings(m['rings'])
+    if m := TETRAETHER_PIECE.fullmatch(core):
+        return m['family'], _rings(m['rings'])
+    return None
+
+
+def tetraether_piece(family: str, rings: str) -> str | None:
+    """Core piece of pieces.json for a tetraether family and number of rings"""
+    from LipidCalculator.structures.pieces import ABBREVIATIONS
+
+    for piece in (f'{family}{rings}', f'{family}-Cren' if rings == '5' else None):
+        if piece in ABBREVIATIONS:
+            return piece
+    return None
+
+
+def tetraether_rings(family: str) -> list[str]:
+    """Numbers of rings of a tetraether family with an ArchLips core or a core piece"""
+    rings = {r for f, r in tetraether_isomers() if f == family}
+    rings |= {r for r in map(str, range(9)) if tetraether_piece(family, r)}
+    return sorted(rings, key=int)

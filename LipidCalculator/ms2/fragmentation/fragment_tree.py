@@ -1,6 +1,6 @@
 """Use alpha/induced cleavages (breakage of carbon-carbon bonds next to
 heteroatoms) to predict fragments."""
-from typing import Literal, Iterable, Callable
+from typing import Literal, Iterable, Callable, Iterator
 
 import numpy as np
 from matplotlib import pyplot as plt
@@ -14,20 +14,14 @@ from LipidCalculator import Composition
 from LipidCalculator.ms2.adduct_placement import get_mol_with_adduct, find_available_bond_locations_for_adduct, \
     transfer_charge_from_adduct
 
-from LipidCalculator.ms2.fragmentation.alpha import find_alpha_cleavage_positions, cleave_alpha
-from LipidCalculator.ms2.fragmentation.inductive import cleave_inductive, find_inductive_cleavage_positions
-from LipidCalculator.ms2.fragmentation.sigma import find_sigma_cleavage_positions, cleave_sigma
+from LipidCalculator.ms2.fragmentation.mechanisms import find_alpha_cleavage_positions, cleave_alpha, \
+    find_inductive_cleavage_positions, cleave_inductive, find_sigma_cleavage_positions, cleave_sigma
 from LipidCalculator.drawing.plotting import mol_to_img, plot_mol_with_indices
 import logging
 
 from LipidCalculator.chemistry.mol_utils import has_explicit_hs
 
 logger = logging.getLogger(__name__)
-
-# SIMPLIFY: replace the DEBUG_* switches (which open figures and wait for a key press) and the plts arguments by logging
-DEBUG_SPLITTING = False
-DEBUG_IONS = False
-DEBUG_CHARGE_MOVEMENT = False
 
 CLEAVAGE_TYPES = ['SIGMA', 'INDUCTIVE', 'ALPHA']
 CleavageType: type = Literal[*CLEAVAGE_TYPES]
@@ -36,18 +30,27 @@ ChargeType: type = Literal['neutral', 'positive', 'negative']
 
 PERIODIC_TABLE = Chem.GetPeriodicTable()
 
-CLEAVAGE_TYPE_TO_FINDER: dict[CleavageType, Callable[[Mol], list[tuple[int, int]]]] = {
-    'SIGMA': find_sigma_cleavage_positions,
-    'INDUCTIVE': find_inductive_cleavage_positions,
-    'ALPHA': find_alpha_cleavage_positions
+Finder: type = Callable[[Mol], list[tuple[int, int]]]  # cleavage positions (atom index pairs) in a molecule
+Cleaver: type = Callable[[Mol, int, int], list[Mol]]  # the two fragments after cleavage at one position
+
+CLEAVAGE_TYPE_TO_FUNCTIONS: dict[CleavageType, tuple[Finder, Cleaver]] = {
+    'SIGMA': (find_sigma_cleavage_positions, cleave_sigma),
+    'INDUCTIVE': (find_inductive_cleavage_positions, cleave_inductive),
+    'ALPHA': (find_alpha_cleavage_positions, cleave_alpha)
 }
 
 
 def _find_cleavage_positions(
         mol: Mol, cleavage_types: list[CleavageType]
-) -> dict[CleavageType, tuple[int, int]]:
-    out = {ct: CLEAVAGE_TYPE_TO_FINDER[ct](mol) for ct in cleavage_types}
-    return out
+) -> dict[CleavageType, list[tuple[int, int]]]:
+    return {ct: CLEAVAGE_TYPE_TO_FUNCTIONS[ct][0](mol) for ct in cleavage_types}
+
+
+def _smiles(mols: Mol | Iterable[Mol]) -> str:
+    """SMILES for debug messages (of copies, the molecules are not touched)"""
+    if isinstance(mols, Mol):
+        mols = [mols]
+    return '.'.join(Chem.MolToSmiles(Mol(m)) for m in mols)
 
 
 def _group_by_charge_sign(fragments: Iterable['Fragment']) -> dict[ChargeType, list['Fragment']]:
@@ -166,7 +169,7 @@ def plot_ms2_prediction(
     return ax
 
 
-def _find_movable_charges(mol: Mol, charge_type: ChargeType, as_h_plus: bool, plts=False) -> list[int]:
+def _find_movable_charges(mol: Mol, charge_type: ChargeType, as_h_plus: bool) -> list[int]:
     """Find atoms whose formal charge can be removed"""
 
     def _is_charge_right(atm: Atom) -> bool:
@@ -189,9 +192,6 @@ def _find_movable_charges(mol: Mol, charge_type: ChargeType, as_h_plus: bool, pl
     for idx, atom in enumerate(mol.GetAtoms()):
         if _is_charge_right(atom) and _is_charge_movable(atom):
             candidates.append(idx)
-    if plts:
-        plot_mol_with_indices(mol)
-        print(f'identified the following positions as movable: {candidates}')
     return candidates
 
 
@@ -245,11 +245,23 @@ def _move_charge(mol: Mol, idx_start, idx_end, as_h_plus: bool):
     return mol
 
 
-def _figure_wait_until_pressed(fig):
-    plt.show(block=False)
-    print("Press any key or click in the plot window to continue (don't close the figure!)...")
-    plt.waitforbuttonpress()  # waits indefinitely for a key press or mouse click
-    plt.close(fig)
+def _relocated_charges(mol: Mol, as_h_plus: bool) -> Iterator[Mol]:
+    """Copies of a positive fragment with its (radical) charge moved to each heteroatom that could take an adduct.
+
+    Lazy, so each copy can be processed before the next one is made."""
+    movable_charges = _find_movable_charges(mol, charge_type='positive', as_h_plus=False)
+    logger.info(f'found {len(movable_charges)} possible other charge position(s) at {movable_charges}')
+    assert len(movable_charges) <= 1, \
+        'not expecting and cannot handle multiple movable charges'
+    for idx_charge in movable_charges:
+        idcs_destination = find_available_bond_locations_for_adduct(mol)
+        logger.info(f'possible target idcs for the charge are {idcs_destination}')
+        for idx_destination in idcs_destination:
+            mol_with_moved_charge = _move_charge(mol, idx_charge, idx_destination, as_h_plus=as_h_plus)
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(f'charge moved from {idx_charge} to {idx_destination} (as H+={as_h_plus}): '
+                             f'{_smiles(mol)} -> {_smiles(mol_with_moved_charge)}')
+            yield mol_with_moved_charge
 
 
 class Fragment:
@@ -282,9 +294,7 @@ class Fragment:
     ):
         assert allow_charge_relocation is not None
         if not has_explicit_hs(mol):
-            print('this molecule does not conform with the explicit H rule:')
-            plot_mol_with_indices(mol, remove_hs=False)
-            plt.show()
+            logger.error(f'this molecule does not conform with the explicit H rule: {_smiles(mol)}')
         assert has_explicit_hs(mol)
         self.mol = mol
         self.recursion_depth = recursion_depth
@@ -334,8 +344,6 @@ class Fragment:
             allow_charge_relocation=self.allow_charge_relocation,
         )
 
-    # SIMPLIFY: about 110 lines; the if-chain over the cleavage types duplicates CLEAVAGE_TYPE_TO_FINDER, use one {type:
-    #   (finder, cleaver)} table and move the charge relocation into its own function
     def _set_child_fragments(
             self, cleavage_types: list[CleavageType], max_recursion_depth: int
     ):
@@ -354,30 +362,16 @@ class Fragment:
         )
 
         for cleavage_type, positions in cleavage_pos.items():
-            if cleavage_type == 'SIGMA':
-                split_func = cleave_sigma
-            elif cleavage_type == 'ALPHA':
-                split_func = cleave_alpha
-            elif cleavage_type == 'INDUCTIVE':
-                split_func = cleave_inductive
-            else:
-                raise ValueError(f'Unknown cleavage type: {cleavage_type}')
+            cleave = CLEAVAGE_TYPE_TO_FUNCTIONS[cleavage_type][1]
             for position in positions:
                 logger.info(f'splitting at {position} with {cleavage_type} for {self}')
                 try:
-                    parts: tuple[Mol, Mol] = split_func(self.mol, *position)
-                    if DEBUG_SPLITTING:
-                        fig, axs = plt.subplots(nrows=2)
-                        plot_mol_with_indices(self.mol, ax=axs[0])
-                        plot_mol_with_indices(parts, ax=axs[1])
-                        fig.suptitle(
-                            f'Splitting of molecule at {position} with {cleavage_type}'
-                        )
-                        _figure_wait_until_pressed(fig)
-
+                    parts: list[Mol] = cleave(self.mol, *position)
                 except Exception as e:
                     print(e)
                     continue
+                if logger.isEnabledFor(logging.DEBUG):
+                    logger.debug(f'split at {position} with {cleavage_type}: {_smiles(self.mol)} -> {_smiles(parts)}')
                 for part in parts:
                     frag: Fragment = Fragment(
                         mol=part,
@@ -399,55 +393,25 @@ class Fragment:
                         cleavage_types=cleavage_types
                     )
                     # for now only positive is supported
-                    assert self.allow_charge_relocation is not None
                     if not self.allow_charge_relocation:
                         logger.info('skipping charge relocation')
                         continue
-                    else:
-                        logger.info('not skipping charge relocation')
-                    movable_charges = _find_movable_charges(
-                        frag.mol,
-                        charge_type='positive',
-                        as_h_plus=False
-                    )
-                    logger.info(f'found {len(movable_charges)} possible other charge position(s) at {movable_charges}')
-                    assert len(movable_charges) <= 1, \
-                        'not expecting and cannot handle multiple movable charges'
-                    if len(movable_charges) == 0:
-                        continue
-                    for idx_charge in movable_charges:
-                        idcs_destination = find_available_bond_locations_for_adduct(frag.mol)
-                        logger.info(f'possible target idcs for the charge are {idcs_destination}')
-                        for idx_destination in idcs_destination:
-                            if DEBUG_CHARGE_MOVEMENT:
-                                fig, axs = plt.subplots(nrows=2)
-                                fig.suptitle(
-                                    f'Charge moved from {idx_charge} to {idx_destination} (as H+={self.charge_movement_as_h_plus})')
-                                plot_mol_with_indices(frag.mol, ax=axs[0], remove_hs=False)
-                            mol_with_moved_charge: Mol = _move_charge(
-                                frag.mol,
-                                idx_charge,
-                                idx_destination,
-                                as_h_plus=self.charge_movement_as_h_plus
-                            )
-                            if DEBUG_CHARGE_MOVEMENT:
-                                plot_mol_with_indices(mol_with_moved_charge, ax=axs[1], remove_hs=False)
-                                _figure_wait_until_pressed(fig)
-
-                            frag_charged: Fragment = Fragment(
-                                mol=mol_with_moved_charge,
-                                recursion_depth=self.recursion_depth + 1,
-                                cleavage_type=cleavage_type,
-                                probability=self.probability * .8 ** 2,
-                                allow_charge_relocation=self.allow_charge_relocation
-                            )
-                            frag_charged._set_child_fragments(
-                                max_recursion_depth=max_recursion_depth,
-                                cleavage_types=cleavage_types
-                            )
-                            # need to link modified fragments to this fragment,
-                            # even though the composition is almost the same
-                            self._child_fragments.append(frag_charged)
+                    logger.info('not skipping charge relocation')
+                    for mol_with_moved_charge in _relocated_charges(frag.mol, self.charge_movement_as_h_plus):
+                        frag_charged: Fragment = Fragment(
+                            mol=mol_with_moved_charge,
+                            recursion_depth=self.recursion_depth + 1,
+                            cleavage_type=cleavage_type,
+                            probability=self.probability * .8 ** 2,
+                            allow_charge_relocation=self.allow_charge_relocation
+                        )
+                        frag_charged._set_child_fragments(
+                            max_recursion_depth=max_recursion_depth,
+                            cleavage_types=cleavage_types
+                        )
+                        # need to link modified fragments to this fragment,
+                        # even though the composition is almost the same
+                        self._child_fragments.append(frag_charged)
 
     def get_child_fragments(
             self, cleavage_types: list[CleavageType], max_recursion_depth: int = 1,
@@ -544,9 +508,7 @@ class FragmentTree:
                 if adduct_type == 'M+':  # nothing to steal from
                     _mol_with_h_plus = _mol_with_adduct
                 else:
-                    _mol_with_h_plus = transfer_charge_from_adduct(
-                        _mol_with_adduct, keep_h=_keep_h, plts=False
-                    )
+                    _mol_with_h_plus = transfer_charge_from_adduct(_mol_with_adduct, keep_h=_keep_h)
                 self._ions.append(
                     Fragment(
                         mol=_mol_with_h_plus,
@@ -557,9 +519,9 @@ class FragmentTree:
                 self._ion_location_and_types.append(
                     (_adduct_pos, adduct_type, _keep_h)
                 )
-
-        if DEBUG_IONS:
-            self.plot_ions()
+                if logger.isEnabledFor(logging.DEBUG):
+                    logger.debug(f'ion with {adduct_type} adduct at idx {_adduct_pos} (H was {'' if _keep_h else 'not '}'
+                                 f'kept): {_smiles(_mol_with_h_plus)}')
 
     def plot_ions(self):
         if self._ion_location_and_types is None:
@@ -575,8 +537,6 @@ class FragmentTree:
             plot_mol_with_indices(_ion.mol, ax=ax)
             fig.suptitle(
                 f'Ion with {_type} adduct at idx {_pos} (H was {'' if _keep_h else 'not '}kept, m/z={_ion.mz:.4f}, f={_ion.formula})')
-            if DEBUG_IONS:
-                _figure_wait_until_pressed(fig)
 
     def get_all_fragments(self) -> list[Fragment]:
         logger.info('getting all fragments')

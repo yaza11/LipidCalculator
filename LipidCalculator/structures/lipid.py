@@ -150,11 +150,13 @@ class Lipid:
 
     def ion(self, adduct):
         """Composition of the ion (with charge) for an adduct (str like '[M+H]+' or Adduct)"""
-        return _adduct(adduct).ion_composition(self.composition)
+        from LipidCalculator.chemistry.adduct import Adduct
+        return Adduct.from_any(adduct).ion_composition(self.composition)
 
     def mz(self, adduct) -> float:
         """m/z of the ion for an adduct (str like '[M+H]+' or Adduct)"""
-        return _adduct(adduct).mass_to_mz(self.mass)
+        from LipidCalculator.chemistry.adduct import Adduct
+        return Adduct.from_any(adduct).mass_to_mz(self.mass)
 
     def ions(self, adducts: Iterable = DEFAULT_ADDUCTS):
         """Table (pandas DataFrame) with name, adduct, formula and m/z of the ions"""
@@ -169,8 +171,3 @@ class Lipid:
 
     def __str__(self) -> str:
         return self.name
-
-
-def _adduct(adduct):
-    from LipidCalculator.chemistry.adduct import Adduct
-    return adduct if isinstance(adduct, Adduct) else Adduct(adduct)

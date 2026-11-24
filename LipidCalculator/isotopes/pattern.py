@@ -183,8 +183,7 @@ class IsotopePattern:
             formula: Composition = Composition(formula)
         if adduct is not None:
             # multiply formula by multiplicity and add adduct elements
-            adduct: Adduct = adduct if isinstance(adduct, Adduct) else Adduct(adduct)
-            formula: Composition = adduct.ion_composition(formula)
+            formula: Composition = Adduct.from_any(adduct).ion_composition(formula)
         charge = formula.charge
 
         ms1 = IsoTotalProb(formula=Composition(formula.atoms).formula, prob_to_cover=.9999)

@@ -6,19 +6,137 @@ from scipy.optimize import milp, Bounds, LinearConstraint
 from scipy.sparse import csc_matrix
 
 from LipidCalculator import Adduct, Composition
-from LipidCalculator.chemistry.valences import EL_TO_DBE, VALENCE_ELECTRONS, SENIOR_VALENCES
+from LipidCalculator.chemistry.valences import VALENCE_ELECTRONS, SENIOR_VALENCES
+from LipidCalculator.formulas.constraints import dbe_rule
 from LipidCalculator.formulas.element_bounds import ELEMENTS, get_common_element_bounds, \
     get_min_max_ratios_extended, encode_ratio_constraints
+from LipidCalculator.formulas.enumeration import LinearRule
 
 ATOMIC_MASSES: list[float] = [Composition(el).mass for el in ELEMENTS]
 
 logger = logging.getLogger(__name__)
 
 
-# SIMPLIFY: the precursor rows (DBE, Lewis, Senior, exclusive elements, ratios, exclusion cuts) are built again in
-#   precursor_fragments._Model / joint_search; rebuild this on _Model with shared add_precursor_rules and
-#   add_exclusion_cut helpers, move gui/formula.py to precursor_fragments.find_precursor_candidates and drop the legacy
-#   bounds in element_bounds.py (about 300 lines less)
+class MilpModel:
+    """
+    Small builder of a sparse mixed integer linear program for scipy.optimize.milp. Variables are referred to by their
+    index (returned by add_variable), constraints are rows lower <= sum(coefficient * variable) <= upper.
+    """
+
+    def __init__(self):
+        self.variable_lower, self.variable_upper, self.integrality, self.cost = [], [], [], []
+        self.rows: list[dict[int, float]] = []  # variable index -> coefficient
+        self.row_lower, self.row_upper = [], []
+
+    def add_variable(self, lower: float, upper: float, integer: bool = True, cost: float = 0.) -> int:
+        self.variable_lower.append(lower)
+        self.variable_upper.append(upper)
+        self.integrality.append(int(integer))
+        self.cost.append(cost)
+        return len(self.variable_lower) - 1
+
+    def add_row(self, coefficients: dict[int, float], lower: float = -np.inf, upper: float = np.inf):
+        self.rows.append(coefficients)
+        self.row_lower.append(lower)
+        self.row_upper.append(upper)
+
+    def add_rule(self, rule: LinearRule, count_variables: dict[str, int]):
+        """Linear rule on element counts (count_variables: element -> index of the variable of its count)"""
+        coefficients, lower_limit, upper_limit = rule
+        self.add_row({count_variables[el]: coefficient for el, coefficient in coefficients.items()
+                      if el in count_variables},
+                     -np.inf if lower_limit is None else lower_limit, np.inf if upper_limit is None else upper_limit)
+
+    def fix(self, variable: int, value: float):
+        self.variable_lower[variable] = self.variable_upper[variable] = value
+
+    def solve(self, time_limit: float = None):
+        values, row_idcs, column_idcs = [], [], []
+        for row_idx, coefficients in enumerate(self.rows):
+            for variable, coefficient in coefficients.items():
+                if coefficient:
+                    row_idcs.append(row_idx)
+                    column_idcs.append(variable)
+                    values.append(coefficient)
+        matrix = csc_matrix((values, (row_idcs, column_idcs)), shape=(len(self.rows), len(self.variable_lower)))
+        options = dict(disp=False)
+        if time_limit is not None:
+            options['time_limit'] = time_limit
+        problem = dict(c=np.array(self.cost), integrality=np.array(self.integrality),
+                       bounds=Bounds(np.array(self.variable_lower, dtype=float),
+                                     np.array(self.variable_upper, dtype=float)),
+                       constraints=LinearConstraint(matrix, np.array(self.row_lower, dtype=float),
+                                                    np.array(self.row_upper, dtype=float)))
+        result = milp(options=dict(options), **problem)  # a copy: milp pops 'disp'
+        if result.status == 4:
+            # HiGHS presolve occasionally fails on these badly scaled problems (depends on the exact tolerance value),
+            # solving without presolve is more robust
+            logger.debug(f'milp failed ({result.message}), retrying without presolve')
+            result = milp(options=options | dict(presolve=False), **problem)
+        return result
+
+
+def add_mass_error_rows(model: MilpModel, count_variables: list[int], masses: list[float], error: int,
+                        target_mass: float, tolerance: float):
+    """|sum(mass * count) - target_mass| <= tolerance * error (two rows scaled by the tolerance, abs is not linear)"""
+    scaled_mass_row = {variable: mass / tolerance for variable, mass in zip(count_variables, masses)}
+    model.add_row(scaled_mass_row | {error: -1.}, upper=target_mass / tolerance)
+    model.add_row({variable: -coefficient for variable, coefficient in scaled_mass_row.items()} | {error: -1.},
+                  upper=-target_mass / tolerance)
+
+
+def add_precursor_rules(model: MilpModel, elements: list[str] | None, count_variables: list[int], upper: list[int],
+                        lewis: bool, senior: bool, exclusive: list[int] | None):
+    """
+    Lewis and Senior rules of a neutral molecule and at most one of the exclusive elements (positions in elements,
+    None: no such rule). count_variables / upper: variables and upper bounds of the counts in the order of elements.
+    The auxiliary variables (halves of the parity sums, binaries of the exclusive elements) are added first.
+    """
+    if lewis or senior:
+        assert elements is not None
+    # the auxiliary variables are half the sum of valences, so a lower bound from the element lower bounds would have
+    # to be halved, 0 is always valid
+    if lewis:
+        half_valence_electrons = model.add_variable(0, sum(
+            [VALENCE_ELECTRONS[el] * high for el, high in zip(elements, upper)]))
+    if senior:
+        half_valence_sum = model.add_variable(0, sum([SENIOR_VALENCES[el] * high for el, high in zip(elements, upper)]))
+    may_be_present = [model.add_variable(0, 1) for _ in exclusive] if exclusive is not None else []
+    if lewis:
+        # sum of valence electrons even: sum = 2 * half_valence_electrons
+        model.add_row({count: VALENCE_ELECTRONS[el] for el, count in zip(elements, count_variables)}
+                      | {half_valence_electrons: -2}, 0, 0)
+    if senior:
+        # sum of valences even, at least twice the highest valence, n atoms need n - 1 bonds
+        # (V >= 2 * (n - 1) <==> sum (v_i - 2) x_i >= -2)
+        model.add_row({count: SENIOR_VALENCES[el] for el, count in zip(elements, count_variables)}
+                      | {half_valence_sum: -2}, 0, 0)
+        model.add_row({count: SENIOR_VALENCES[el] for el, count in zip(elements, count_variables)},
+                      lower=2 * max([SENIOR_VALENCES[el] for el in elements]))
+        model.add_row({count: SENIOR_VALENCES[el] - 2 for el, count in zip(elements, count_variables)}, lower=-2)
+    if exclusive is not None:
+        # binary per element: the element may be present (count <= upper * binary), at most one of them
+        for idx, present in zip(exclusive, may_be_present):
+            model.add_row({count_variables[idx]: 1, present: -upper[idx]}, upper=0)
+        model.add_row({present: 1 for present in may_be_present}, upper=1)
+
+
+def add_exclusion_cut(model: MilpModel, count_variables: list[int], lower: list[int], upper: list[int],
+                      found: list[int], indicators: list[int] = None):
+    """
+    Exclude an earlier solution (found counts): at least one count differs. indicators: binaries (is_higher, is_lower)
+    per count, added if not given.
+    """
+    if indicators is None:
+        indicators = [model.add_variable(0, 1) for _ in range(2 * len(count_variables))]
+    for idx, (count, low, high, found_count) in enumerate(zip(count_variables, lower, upper, found)):
+        is_higher, is_lower = indicators[2 * idx], indicators[2 * idx + 1]
+        # is_higher = 1 -> count >= found + 1, is_lower = 1 -> count <= found - 1
+        model.add_row({count: 1, is_higher: -(found_count + 1 - low)}, lower=low)
+        model.add_row({count: 1, is_lower: high - found_count + 1}, upper=high)
+    model.add_row({indicator: 1 for indicator in indicators}, lower=1)
+
+
 def solve_formula_milp(
         target_mass: float,
         element_masses: list[float],
@@ -53,224 +171,31 @@ def solve_formula_milp(
     else:
         raise RuntimeError('internal error')
 
-    k: int = len(other_solutions)
-
     n_elements: int = len(element_masses)
+    if any([len(sol) != n_elements for sol in other_solutions]):
+        raise ValueError('previous solutions must have the same number of elements')
 
-    if k > 0:
-        if any([len(sol) != n_elements for sol in other_solutions]):
-            raise ValueError('previous solutions must have the same number of elements')
+    # variables: t (distance between formula mass and target mass relative to the tolerance, minimised), element
+    # counts, binaries of the exclusion of earlier solutions, then the auxiliaries of add_precursor_rules
+    model = MilpModel()
+    t = model.add_variable(0., 1, integer=False, cost=1)
+    counts = [model.add_variable(low, high) for low, high in zip(element_bounds_lower, element_bounds_upper)]
+    exclusion_indicators = [[model.add_variable(0, 1) for _ in range(2 * n_elements)] for _ in other_solutions]
 
-    n_binary_variables_other_solutions = 2 * n_elements * k
-    n_multi_el = (
-        len(add_multi_el_constraint_for)
-        if add_multi_el_constraint_for is not None
-        else 0
-    )
-    n_variables: int = 1 + n_elements + n_binary_variables_other_solutions + check_lewis + check_senior + n_multi_el
-
-    rows_in_A: list[list[float | int]] = []
-    lower_bounds: list[float | int] = []
-    upper_bounds: list[float | int] = []
-
-    # objective: minimize distance between formula mass and target_mass
-    # abs can not be encoded as linear constraint, so need auxiliary variable t
-    row = [0] * n_variables
-    row[0] = -1
-    for idx, el_mass in enumerate(element_masses):
-        row[1 + idx] = el_mass / mass_tolerance
-    rows_in_A.append(row)
-    lower_bounds.append(float('-inf'))
-    upper_bounds.append(target_mass / mass_tolerance)
-
-    row = [0] * n_variables
-    row[0] = -1
-    for idx, el_mass in enumerate(element_masses):
-        row[1 + idx] = -el_mass / mass_tolerance
-    rows_in_A.append(row)
-    lower_bounds.append(float('-inf'))
-    upper_bounds.append(-target_mass / mass_tolerance)
-
+    add_mass_error_rows(model, counts, element_masses, t, target_mass, mass_tolerance)
     if dbe_range is not None:
         assert elements is not None
-        row = [0] * n_variables
-        for el in elements:
-            idx = elements.index(el)
-            row[1 + idx] = EL_TO_DBE[el]
-        rows_in_A.append(row)
-        # DBE = 1 + sum(dbe_i * x_i)
-        lower_bounds.append(dbe_range[0] - 1)
-        upper_bounds.append(dbe_range[1] - 1)
-
-    if check_lewis:
-        assert elements is not None
-        # sum ai xi - 2k = 0
-        row = [0] * n_variables
-        for el in elements:
-            idx = elements.index(el)
-            row[1 + idx] = VALENCE_ELECTRONS[el]
-        row[1 + n_elements + n_binary_variables_other_solutions] = -2
-        rows_in_A.append(row)
-        lower_bounds.append(0)
-        upper_bounds.append(0)
-
-    if check_senior:
-        # first condition: senior valence must be mod 2
-        assert elements is not None
-        # sum ai xi - 2k = 0
-        row = [0] * n_variables
-        for el in elements:
-            idx = elements.index(el)
-            row[1 + idx] = SENIOR_VALENCES[el]
-        row[1 + n_elements + n_binary_variables_other_solutions + check_lewis] = -2
-        rows_in_A.append(row)
-        lower_bounds.append(0)
-        upper_bounds.append(0)
-        # second condition: highest valence atom must find enough partners
-        v_max = max([SENIOR_VALENCES[el] for el in elements])
-        row = [0] * n_variables
-        for el in elements:
-            idx = elements.index(el)
-            row[1 + idx] = SENIOR_VALENCES[el]
-        rows_in_A.append(row)
-        lower_bounds.append(2 * v_max)
-        upper_bounds.append(float("inf"))
-        # third condition: connecting n atoms requires at least n - 1 bonds
-        # V >= 2 * (n - 1) <==> sum (v_i - 2) x_i >= -2
-        row = [0] * n_variables
-        for idx, el in enumerate(elements):
-            row[1 + idx] = SENIOR_VALENCES[el] - 2
-        rows_in_A.append(row)
-        lower_bounds.append(-2)
-        upper_bounds.append(float('inf'))
-
-    if add_multi_el_constraint_for is not None:
-        # variables are after lewis and senior check auxilaries
-        z_start = (
-                1 + n_elements
-                + n_binary_variables_other_solutions
-                + check_lewis + check_senior
-        )
-
-        # Link each selected element to its binary variable:
-        # x_i <= U_i * z_i
-        for j, idx in enumerate(add_multi_el_constraint_for):
-            row = [0] * n_variables
-            row[1 + idx] = 1
-            row[z_start + j] = -element_bounds_upper[idx]
-
-            rows_in_A.append(row)
-            lower_bounds.append(float("-inf"))
-            upper_bounds.append(0)
-
-        # At most one selected element may be nonzero:
-        # sum(z_i) <= 1
-        row = [0] * n_variables
-        for j in range(n_multi_el):
-            row[z_start + j] = 1
-
-        rows_in_A.append(row)
-        lower_bounds.append(float("-inf"))
-        upper_bounds.append(1)
-
-    # implement ratio constraints
+        model.add_rule(dbe_rule(elements, *dbe_range), dict(zip(elements, counts)))
+    add_precursor_rules(model, elements, counts, element_bounds_upper, check_lewis, check_senior,
+                        add_multi_el_constraint_for)
+    # ratios: min el_nom/el_denom = r ==> 0 <= num_el_nom - num_el_denom * r (max: <= 0)
     for (idx_el_nom, idx_el_denom), min_ratio in min_ratios.items():
-        # min el_nom/el_denom = r ==> 0 <= num_el_nom - num_el_denom * r
-        row = [0] * n_variables
-        row[1 + idx_el_nom] = 1
-        row[1 + idx_el_denom] = -min_ratio
-        rows_in_A.append(row)
-        lower_bounds.append(0)
-        upper_bounds.append(float('inf'))
+        model.add_row({counts[idx_el_nom]: 1, counts[idx_el_denom]: -min_ratio}, lower=0)
     for (idx_el_nom, idx_el_denom), max_ratio in max_ratios.items():
-        # min el_nom/el_denom = r ==> 0 <= num_el_nom - num_el_denom * r
-        row = [0] * n_variables
-        row[1 + idx_el_nom] = 1
-        row[1 + idx_el_denom] = -max_ratio
-        rows_in_A.append(row)
-        lower_bounds.append(float('-inf'))
-        upper_bounds.append(0)
-
-    # exclude existing solutions
-    for idx_sol, sol in enumerate(other_solutions):
-        # idx_sol determines which variables we are setting
-        for el_idx, n_el_sol in enumerate(sol):
-            # z+
-            Li = element_bounds_lower[el_idx]
-            coeffs_row = [0] * n_variables
-            coeffs_row[1 + el_idx] = 1
-            coeffs_row[1 + n_elements + 2 * n_elements * idx_sol + el_idx * 2] = -(n_el_sol + 1 - Li)
-
-            rows_in_A.append(coeffs_row)
-            lower_bounds.append(Li)
-            upper_bounds.append(float('inf'))
-
-            # z-
-            Ui = element_bounds_upper[el_idx]
-            coeffs_row = [0] * n_variables
-            coeffs_row[1 + el_idx] = 1
-            coeffs_row[1 + n_elements + 2 * n_elements * idx_sol + el_idx * 2 + 1] = Ui - n_el_sol + 1
-            rows_in_A.append(coeffs_row)
-            lower_bounds.append(float('-inf'))
-            upper_bounds.append(Ui)
-        # require that at least one of the zs for this solution is non-zero
-        row = [0] * n_variables
-        idcs = slice((1 + n_elements + 2 * n_elements * idx_sol), (1 + n_elements + 2 * n_elements * (idx_sol + 1)))
-        row[idcs] = [1] * 2 * n_elements
-        rows_in_A.append(row)
-        lower_bounds.append(1)
-        upper_bounds.append(float('inf'))
-
-    lb = [0.] + element_bounds_lower + [0] * 2 * n_elements * k
-    ub = [1] + element_bounds_upper + [1] * 2 * n_elements * k
-    integrality = [1] * n_variables
-    integrality[0] = 0  # t is continuous
-
-    # auxiliary variables of the mod 2 calculations are half the sum of valences, so a lower bound from the element
-    # lower bounds would have to be halved, 0 is always valid (the old lower bound made problems with element lower
-    # bounds > 0 infeasible)
-    if check_lewis:  # auxillary variable added for mod calculation
-        lb.append(0)
-        ub.append(sum([VALENCE_ELECTRONS[el] * element_bounds_upper[idx] for idx, el in enumerate(elements)]))
-    if check_senior:
-        lb.append(0)
-        ub.append(sum([SENIOR_VALENCES[el] * element_bounds_upper[idx] for idx, el in enumerate(elements)]))
-    if add_multi_el_constraint_for is not None:
-        lb.extend([0] * n_multi_el)
-        ub.extend([1] * n_multi_el)
-
-    bounds = Bounds(lb=lb, ub=ub)
-
-    c = [0] * n_variables
-    # objective is to minimize t
-    c[0] = 1
-
-    constraints = LinearConstraint(
-        csc_matrix(rows_in_A),
-        np.asarray(lower_bounds, dtype=float),
-        np.asarray(upper_bounds, dtype=float),
-
-    )
-
-    res = milp(
-        c=c,
-        integrality=integrality,
-        bounds=bounds,
-        constraints=constraints,
-        options=dict(disp=False)
-    )
-    if res.status == 4:
-        # HiGHS presolve occasionally fails on this badly scaled problem (depends on the
-        # exact tolerance value), solving without presolve is more robust
-        logger.debug(f'milp failed ({res.message}), retrying without presolve')
-        res = milp(
-            c=c,
-            integrality=integrality,
-            bounds=bounds,
-            constraints=constraints,
-            options=dict(disp=False, presolve=False)
-        )
-    return res
+        model.add_row({counts[idx_el_nom]: 1, counts[idx_el_denom]: -max_ratio}, upper=0)
+    for sol, indicators in zip(other_solutions, exclusion_indicators):
+        add_exclusion_cut(model, counts, element_bounds_lower, element_bounds_upper, sol, indicators)
+    return model.solve()
 
 
 def milp_result_to_composition(coeffs: np.ndarray[float], element_names: list[str]):
@@ -322,6 +247,11 @@ def top_k_formulas(
     return sols, reses
 
 
+# SIMPLIFY: gui/formula.py could use precursor_fragments.find_precursor_candidates instead (and the legacy bounds
+#   get_common_element_bounds / get_min_max_ratios_extended in element_bounds.py could go), but the results differ:
+#   the enumeration requires a whole-number DBE (also without Lewis, e.g. C10H15O is lost), sorts strictly by m/z
+#   error, needs an adduct (the GUI also takes neutral masses) and uses other default ratios; keep formula_table until
+#   the GUI is allowed to change its candidates
 def formula_table(
         target_mass: float,
         mass_tolerance_ppm: float = None,

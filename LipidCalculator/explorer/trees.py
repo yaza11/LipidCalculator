@@ -10,7 +10,6 @@ Two trees of LipidCalculator, used by explorer.py:
 Both are derived from the definitions (backbones.py, isoprenoid/cores.py, archlips_cores.json, pieces.json,
 vocabulary.py, assembly_rules.json), they are not maintained by hand.
 """
-import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -181,14 +180,11 @@ def _archlips_family(name: str) -> tuple[str, str, str] | None:
     return m['family'], prefix or 'unmodified', m['rings']
 
 
-# SIMPLIFY: parses the modification prefix a third time, see nomenclature/conventions/lipidcalculator.py
 def _prefix_key(prefix: str) -> tuple[int, int, int]:
     """Order of the modification prefixes of ArchLips names: hydroxyl groups, double bonds, methyl groups"""
-    from LipidCalculator.structures.isoprenoid.archlips_cores import UNSATURATION
-    uns = re.match(r'(\w+)-uns-', prefix)
-    me = re.search(r'Homo-(\d?)Me-', prefix)
-    oh = re.search(r'(\d?)OH-', prefix)
-    return (int(oh[1] or 1) if oh else 0, UNSATURATION[uns[1]] if uns else 0, int(me[1] or 1) if me else 0)
+    from LipidCalculator.nomenclature.modification_prefix import parse_prefix
+    modifications, _ = parse_prefix('' if prefix == 'unmodified' else prefix)
+    return modifications['core_hydroxy'], modifications['core_double_bonds'], modifications['core_methyls']
 
 
 def _isoprenoid() -> Node:

@@ -48,7 +48,8 @@ CONVENTIONS
 """
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import Iterable
 
 from rdkit import Chem
 from rdkit.Chem import Mol, RWMol
@@ -164,8 +165,6 @@ def _position(half: int, position: int) -> str:
     return f'{position}' + "'" * half
 
 
-# SIMPLIFY: hydroxy holds positions here (n_hydroxy the count, total_hydroxy the sum), in structures/chains.Chain
-#   hydroxy is a count; align the names of both chain models
 @dataclass
 class IsoprenoidChain:
     """
@@ -177,9 +176,9 @@ class IsoprenoidChain:
     n_double_bonds: int = 0
     n_cyclopentanes: int = 0  # without position
     n_cyclohexanes: int = 0  # without position
-    n_hydroxy: int = 0  # without position
+    hydroxy: int = 0  # without position
     rings: tuple[tuple[str, int, int], ...] = ()  # ('cp' or 'ch', half, branched position)
-    hydroxy: tuple[tuple[int, int], ...] = ()
+    hydroxy_positions: tuple[tuple[int, int], ...] = ()
     methyls: tuple[tuple[int, int], ...] = ()  # additional methyl groups
     double_bonds: tuple[tuple[int, int], ...] = ()  # (half, p): double bond between p and p + 1
 
@@ -192,14 +191,14 @@ class IsoprenoidChain:
         return self.n_cyclohexanes + sum(kind == 'ch' for kind, _, _ in self.rings)
 
     @property
-    def total_hydroxy(self) -> int:
-        return self.n_hydroxy + len(self.hydroxy)
+    def n_hydroxy(self) -> int:
+        return self.hydroxy + len(self.hydroxy_positions)
 
     def __str__(self) -> str:
         mods = [f'{n if n > 1 else ""}{mod}' for n, mod in ((self.n_cyclopentanes, 'cp'),
                                                            (self.n_cyclohexanes, 'ch'),
-                                                           (self.n_hydroxy, 'OH')) if n]
-        positioned = [(kind, h, p) for kind, h, p in self.rings] + [('OH', h, p) for h, p in self.hydroxy] \
+                                                           (self.hydroxy, 'OH')) if n]
+        positioned = [(kind, h, p) for kind, h, p in self.rings] + [('OH', h, p) for h, p in self.hydroxy_positions] \
             + [('Me', h, p) for h, p in self.methyls] + [('db', h, p) for h, p in self.double_bonds]
         positioned.sort(key=lambda t: (_POSITIONED_ORDER.index(t[0]), t[1], t[2]))
         mods += [f'{kind}{_position(h, p)}' for kind, h, p in positioned]
@@ -243,7 +242,7 @@ def _parse_chain(chain: str) -> IsoprenoidChain:
         raise ValueError(f'chain "{chain}" must have the form 40:0 or 40:1(2cp,OH)')
     out = IsoprenoidChain(n_carbons=int(match.group(1)), n_double_bonds=int(match.group(2)))
     mods = match.group(3)
-    positioned: dict[str, list] = {'rings': [], 'hydroxy': [], 'methyls': [], 'double_bonds': []}
+    positioned: dict[str, list] = {'rings': [], 'hydroxy_positions': [], 'methyls': [], 'double_bonds': []}
     for mod in (mods.split(',') if mods else []):
         mod = mod.strip()
         if match_mod := _POSITIONED_RE.fullmatch(mod):
@@ -251,14 +250,14 @@ def _parse_chain(chain: str) -> IsoprenoidChain:
             if kind in RING_SPANS:
                 positioned['rings'].append((kind, half, p))
             else:
-                positioned[{'OH': 'hydroxy', 'Me': 'methyls', 'db': 'double_bonds'}[kind]].append((half, p))
+                positioned[{'OH': 'hydroxy_positions', 'Me': 'methyls', 'db': 'double_bonds'}[kind]].append((half, p))
             continue
         match_mod = _MODIFICATION_RE.fullmatch(mod)
         if match_mod is None:
             raise ValueError(f'modification "{mod}" must be cp, ch or OH with an optional count (e.g. 2cp) or cp, ch, '
                              f'OH, Me or db at a position (e.g. cp7, OH3\')')
         count = int(match_mod.group(1) or 1)
-        attr = {'cp': 'n_cyclopentanes', 'ch': 'n_cyclohexanes', 'OH': 'n_hydroxy'}[match_mod.group(2)]
+        attr = {'cp': 'n_cyclopentanes', 'ch': 'n_cyclohexanes', 'OH': 'hydroxy'}[match_mod.group(2)]
         setattr(out, attr, getattr(out, attr) + count)
     for attr, values in positioned.items():
         setattr(out, attr, tuple(values))
@@ -408,19 +407,35 @@ def _can_take_double_bond(rw: RWMol, idx: int, in_ring: set[int]) -> bool:
         nb.GetSymbol() == 'O' for nb in rw.GetAtomWithIdx(idx).GetNeighbors())
 
 
-def _place_hydroxy(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain) -> list[tuple[int, int]]:
-    """Hydroxyl groups given as a number, returns them as (half, position)"""
+def _place(rw: RWMol, kind: str, n: int, candidates: Iterable[tuple[object, _Half, int]],
+           in_ring: set[int] | frozenset[int] = frozenset()) -> list[tuple[object, int]]:
+    """Place n modifications of a kind ('OH', 'Me' or 'db': the double bond between p and p + 1) at the first of the
+    candidates (key, half, p) whose atoms can take them, returns (key, p) of those placed"""
     out = []
-    for h, half, p in _branched_positions(halves):
-        if len(out) == chain.n_hydroxy:
+    for key, half, p in candidates:
+        if len(out) == n:
             break
         atom = half.positions.get(p)
-        if atom is None or not _can_take_group(rw, atom):
+        if atom is None:
             continue
-        rw.AddBond(atom, rw.AddAtom(Chem.Atom(8)), Chem.BondType.SINGLE)
-        out.append((h, p))
-    if len(out) < chain.n_hydroxy:
-        raise ValueError(f'could only place {len(out)} of {chain.n_hydroxy} hydroxyl group(s) in a chain with '
+        if kind == 'db':
+            other = half.positions.get(p + 1)
+            if other is None or not all(_can_take_double_bond(rw, idx, in_ring) for idx in (atom, other)):
+                continue
+            rw.GetBondBetweenAtoms(atom, other).SetBondType(Chem.BondType.DOUBLE)
+        elif _can_take_group(rw, atom):
+            rw.AddBond(atom, rw.AddAtom(Chem.Atom(8 if kind == 'OH' else 6)), Chem.BondType.SINGLE)
+        else:
+            continue
+        out.append((key, p))
+    return out
+
+
+def _place_hydroxy(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain) -> list[tuple[int, int]]:
+    """Hydroxyl groups given as a number, returns them as (half, position)"""
+    out = _place(rw, 'OH', chain.hydroxy, _branched_positions(halves))
+    if len(out) < chain.hydroxy:
+        raise ValueError(f'could only place {len(out)} of {chain.hydroxy} hydroxyl group(s) in a chain with '
                          f'{chain.n_carbons} carbon atoms')
     return out
 
@@ -429,14 +444,7 @@ def _place_double_bonds(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, 
                         ) -> list[tuple[int, int]]:
     """Double bonds given as a number, returns them as (half, p) for the double bond between p and p + 1"""
     n_double_bonds = chain.n_double_bonds - len(chain.double_bonds)  # those without position
-    out = []
-    for h, half, p in _branched_positions(halves):
-        if len(out) == n_double_bonds:
-            break
-        segment = half.segment(p - 1, p)
-        if segment is not None and all(_can_take_double_bond(rw, idx, in_ring) for idx in segment):
-            rw.GetBondBetweenAtoms(*segment).SetBondType(Chem.BondType.DOUBLE)
-            out.append((h, p - 1))
+    out = _place(rw, 'db', n_double_bonds, [(h, half, p - 1) for h, half, p in _branched_positions(halves)], in_ring)
     if len(out) < n_double_bonds:
         raise ValueError(f'could only place {len(out)} of {n_double_bonds} double bond(s) in a chain with '
                          f'{chain.n_carbons} carbon atoms')
@@ -457,7 +465,7 @@ def _place_positioned(rw: RWMol, halves: list[_Half], chain: IsoprenoidChain, in
         if in_ring & set(ring):
             raise ValueError(f'ring {kind}{_position(h, p)} overlaps another ring')
         _close_ring(rw, ring, in_ring)
-    for element, sites, what in ((6, chain.methyls, 'methyl group'), (8, chain.hydroxy, 'hydroxyl group')):
+    for element, sites, what in ((6, chain.methyls, 'methyl group'), (8, chain.hydroxy_positions, 'hydroxyl group')):
         for h, p in sites:
             rw.AddBond(atom_at(h, p, what), rw.AddAtom(Chem.Atom(element)), Chem.BondType.SINGLE)
     for h, p in chain.double_bonds:
@@ -485,8 +493,9 @@ def _add_chain(rw: RWMol, chain: IsoprenoidChain, kind: str, in_ring: set[int]) 
     hydroxy = _place_hydroxy(rw, halves, chain)
     double_bonds = _place_double_bonds(rw, halves, chain, in_ring)
     positioned = IsoprenoidChain(n_carbons=chain.n_carbons, n_double_bonds=chain.n_double_bonds,
-                            rings=chain.rings + tuple(rings), hydroxy=chain.hydroxy + tuple(hydroxy),
-                            methyls=chain.methyls, double_bonds=chain.double_bonds + tuple(double_bonds))
+                                 rings=chain.rings + tuple(rings),
+                                 hydroxy_positions=chain.hydroxy_positions + tuple(hydroxy), methyls=chain.methyls,
+                                 double_bonds=chain.double_bonds + tuple(double_bonds))
     return halves, positioned
 
 
@@ -557,8 +566,8 @@ def _assemble(spec: str) -> _Assembly:
     map_number = len(polyols)
     chain_halves, positioned, in_ring = [], [], set()
     for chain, chain_layout in zip(chains, chain_layouts):
-        if chain_layout.kind == 'single' and any(h for *_, h, _ in (*chain.rings, *chain.hydroxy, *chain.methyls,
-                                                                     *chain.double_bonds)):
+        if chain_layout.kind == 'single' and any(h for *_, h, _ in (*chain.rings, *chain.hydroxy_positions,
+                                                                     *chain.methyls, *chain.double_bonds)):
             raise ValueError(f'chain {chain} has only one half')
         halves, chain = _add_chain(rw, chain, chain_layout.kind, in_ring)
         chain_halves.append(halves)
@@ -596,9 +605,6 @@ CORE_MODIFICATION_FALLBACK: dict[str, list[int]] = {'db': [2, 6, 10, 14]}
 _CORE_MODIFICATION_NAMES: dict[str, str] = {'OH': 'hydroxyl group', 'Me': 'methyl group', 'db': 'double bond'}
 
 
-# SIMPLIFY: re-implements the placement loops of _place_hydroxy / _place_double_bonds with its own site list; one
-#   _place(kind, candidates) for the branched positions and CORE_MODIFICATION_SITES (rebuild the chains with
-#   dataclasses.replace)
 def add_core_modifications(spec: str, double_bonds: int = 0, hydroxy: int = 0, methyls: int = 0) -> str:
     """Spec with modifications of the whole core at the sites of CORE_MODIFICATION_SITES (hydroxyl groups, then methyl
     groups, then double bonds) and all modifications at positions; raises ValueError if they do not fit"""
@@ -612,35 +618,19 @@ def add_core_modifications(spec: str, double_bonds: int = 0, hydroxy: int = 0, m
     bridges = {j for j, chain_layout in enumerate(a.chain_layouts) if chain_layout.kind == 'bridge'}
     added: dict[str, list[list[tuple[int, int]]]] = {kind: [[] for _ in a.chains] for kind in CORE_MODIFICATION_SITES}
     for kind, n in (('OH', hydroxy), ('Me', methyls), ('db', double_bonds)):
-        placed = 0
         candidates = [(*sites[anchor], p) for anchor, p in CORE_MODIFICATION_SITES[kind] if anchor in sites]
         candidates += [(j, h, p) for j, halves in enumerate(a.chain_halves) for h in range(len(halves))
                        for p in CORE_MODIFICATION_FALLBACK.get(kind, []) if (j, h, p) not in candidates]
-        for j, h, p in candidates:
-            if placed == n:
-                break
-            if kind != 'OH' and j not in bridges:
-                continue
-            half = a.chain_halves[j][h]
-            atom = half.positions.get(p)
-            if atom is None:
-                continue
-            if kind == 'db':
-                other = half.positions.get(p + 1)
-                if other is None or not all(_can_take_double_bond(a.rw, idx, a.in_ring) for idx in (atom, other)):
-                    continue
-                a.rw.GetBondBetweenAtoms(atom, other).SetBondType(Chem.BondType.DOUBLE)
-            else:
-                if not _can_take_group(a.rw, atom):
-                    continue
-                a.rw.AddBond(atom, a.rw.AddAtom(Chem.Atom(8 if kind == 'OH' else 6)), Chem.BondType.SINGLE)
+        placed = _place(a.rw, kind, n, [((j, h), a.chain_halves[j][h], p) for j, h, p in candidates
+                                        if kind == 'OH' or j in bridges], a.in_ring)
+        if len(placed) < n:
+            raise ValueError(f'could only place {len(placed)} of {n} {_CORE_MODIFICATION_NAMES[kind]}(s) in {spec}')
+        for (j, h), p in placed:
             added[kind][j].append((h, p))
-            placed += 1
-        if placed < n:
-            raise ValueError(f'could only place {placed} of {n} {_CORE_MODIFICATION_NAMES[kind]}(s) in {spec}')
-    chains = [IsoprenoidChain(n_carbons=c.n_carbons, n_double_bonds=c.n_double_bonds + len(added['db'][j]),
-                         rings=c.rings, hydroxy=c.hydroxy + tuple(added['OH'][j]),
-                         methyls=c.methyls + tuple(added['Me'][j]), double_bonds=c.double_bonds + tuple(added['db'][j]))
+    # the chains of the assembly have all modifications at positions
+    chains = [replace(c, n_double_bonds=c.n_double_bonds + len(added['db'][j]),
+                      hydroxy_positions=c.hydroxy_positions + tuple(added['OH'][j]),
+                      methyls=c.methyls + tuple(added['Me'][j]), double_bonds=c.double_bonds + tuple(added['db'][j]))
               for j, c in enumerate(a.chains)]
     return format_isoprenoid_spec(a.core_type, chains, a.options)
 
@@ -669,7 +659,7 @@ def parse_isoprenoid_chains(text: str, in_units: bool = False) -> list[Isoprenoi
         if n % ISOPRENE_CARBONS:
             raise ValueError(f'isoprenoid chains must have a multiple of 5 carbon atoms, got {n}')
         position = ((0, CHAIN_MODIFICATION_POSITIONS[mod]),) if mod else ()
-        out.append(IsoprenoidChain(n_carbons=n, n_double_bonds=db, hydroxy=position if mod == 'OH' else (),
+        out.append(IsoprenoidChain(n_carbons=n, n_double_bonds=db, hydroxy_positions=position if mod == 'OH' else (),
                               methyls=position if mod == 'Me' else ()))
     return out
 
@@ -678,7 +668,7 @@ def format_isoprenoid_chains(chains: list[IsoprenoidChain], in_units: bool = Fal
     """Inverse of parse_isoprenoid_chains (for chains without other modifications)"""
     parts = []
     for c in chains:
-        mod = '(OH)' if c.hydroxy else '(Me)' if c.methyls else ''
+        mod = '(OH)' if c.hydroxy_positions else '(Me)' if c.methyls else ''
         n = c.n_carbons // ISOPRENE_CARBONS if in_units else c.n_carbons
         parts.append(f'{n}:{c.n_double_bonds}{mod}')
     return '_'.join(parts)

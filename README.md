@@ -111,7 +111,9 @@ See [nomenclature/names.py](LipidCalculator/nomenclature/names.py) and the modul
   ([chains.py](LipidCalculator/structures/chains.py)).
 - **Isoprenoid cores** (tetraethers, diethers, hydrocarbons) are built from isoprene units, e.g. `GDGT(40:0_40:0(2cp))`,
   `AR(20:0_25:0)` ([isoprenoid/cores.py](LipidCalculator/structures/isoprenoid/cores.py));
-  the ArchLips cores are available under their ArchLips names.
+  the ArchLips cores are available under their ArchLips names (the table
+  [structures/data/archlips_cores.json](LipidCalculator/structures/data/archlips_cores.json) is created from the
+  ArchLips spectral library with `python -m scripts.import_archlips_cores path/to/Archlips_Full_spectral_library.msp`).
 - **Structure knowledge levels**: a name such as `PC 34:1` defines counts but not every position. The builder places
   the rest by rule, and [comparison_levels.py](LipidCalculator/structures/comparison_levels.py) records which aspects
   are defined by the name and at which level two structures should be compared.

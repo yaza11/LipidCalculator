@@ -24,9 +24,10 @@ from typing import Iterable
 from LipidCalculator.structures.pieces import ABBREVIATIONS, ABBREVIATION_TO_GROUP, \
     HEAD_GROUPS
 from LipidCalculator.nomenclature.conventions.lipidcalculator import _parse_core, ipl_name
+from LipidCalculator.structures.chains import CHAIN_PATTERN
 from LipidCalculator.structures.lipid import Lipid, NotSupported
 
-_CHAIN = re.compile(r'C?\d+:\d+(?:;(?:\(\d+OH\)|\d*O))*')
+_CHAIN = re.compile(r'C?' + CHAIN_PATTERN)
 # abbreviations that contain spaces, longest first
 _MULTI_WORD: list[list[str]] = sorted((a.split() for a in ABBREVIATIONS if ' ' in a), key=len, reverse=True)
 

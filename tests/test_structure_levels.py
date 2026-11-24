@@ -18,12 +18,12 @@ import os
 import re
 import sqlite3
 import sys
-import warnings
 from multiprocessing import Pool
 
 import pandas as pd
-from rdkit import Chem, RDLogger
+from rdkit import Chem
 
+from LipidCalculator.logging_utils import default_workers, quiet
 from LipidCalculator.structures import comparison_levels as levels
 from LipidCalculator.structures.lipid import Lipid, NotSupported
 from tests.test_ipl_library import DB_ENV_VARIABLE
@@ -88,16 +88,11 @@ def load_entries(path: str) -> list[tuple[str, str, str]]:
     return sorted({(library_source(t, s).split(' (')[0], name, smiles) for t, s, name, smiles in rows})
 
 
-def _init_worker() -> None:
-    warnings.simplefilter('ignore')
-    RDLogger.DisableLog('rdApp.*')
-
-
 def run(path: str, workers: int | None = None, sample: int | None = None, seed: int = 0) -> pd.DataFrame:
     entries = load_entries(path)
     if sample is not None and sample < len(entries):
         entries = pd.Series(entries).sample(sample, random_state=seed).tolist()
-    with Pool(workers or max(1, (os.cpu_count() or 2) - 1), initializer=_init_worker) as pool:
+    with Pool(workers or default_workers(), initializer=quiet, initargs=(False,)) as pool:
         return pd.DataFrame(pool.map(check_entry, entries, chunksize=200))
 
 

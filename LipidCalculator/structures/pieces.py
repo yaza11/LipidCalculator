@@ -5,15 +5,18 @@ PLACEHOLDER_ELEMENTS).
 """
 import os
 import json
+from functools import lru_cache
 
 import pandas as pd
 
 from dataclasses import dataclass
 
+from rdkit import RDLogger
+
 from LipidCalculator.structures.isoprenoid.cores import isoprenoid_spec_smiles, \
     parse_isoprenoid_chains, attach_isoprenoid_chains
 from LipidCalculator.structures.backbones import CoreVariant
-from LipidCalculator.structures.placeholders import CHAIN_PLACEHOLDERS, chain_in_piece
+from LipidCalculator.structures.placeholders import chain_placeholders
 
 
 def smiles_to_formula(smiles):
@@ -33,6 +36,8 @@ def smiles_to_formula(smiles):
 HEAD_GROUPS: tuple[str, ...] = ('head groups', 'functional groups')
 # groups whose members can serve as the core of a molecule (exactly one per molecule)
 CORE_GROUPS: tuple[str, ...] = ('core lipids', 'quinones', 'carotenoids')
+# classes of the cores (core_class) for selection lists
+CORE_CLASS_NAMES: tuple[str, ...] = ('Lipid cores', 'Sterols', 'Quinones', 'Carotenoids')
 
 
 PIECES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'pieces.json')
@@ -94,27 +99,9 @@ PIECES_TABLE = pd.DataFrame(_entries)
 
 ABBREVIATION_TO_GROUP: dict[str, str] = dict(zip(ABBREVIATIONS, GROUPS))
 
+# RDKit messages are silenced for the whole package once the pieces are loaded
+RDLogger.DisableLog('rdApp.*')
 
-def _implicit_chains() -> dict[tuple[str, str], tuple[int, int]]:
-    """chain_in_piece for every chain placeholder of every piece, keyed by (abbreviation, placeholder symbol)"""
-    from rdkit import Chem, RDLogger
-    RDLogger.DisableLog('rdApp.*')
-
-    out = {}
-    for entry in _entries:
-        if not any(f'[{p}]' in entry['SMILES'] for p in CHAIN_PLACEHOLDERS):
-            continue
-        mol = Chem.MolFromSmiles(entry['SMILES'])
-        for atom in mol.GetAtoms():
-            if atom.GetSymbol() in CHAIN_PLACEHOLDERS:
-                out[(entry['abbreviation'], atom.GetSymbol())] = chain_in_piece(mol, atom.GetIdx())
-    return out
-
-
-# carbons of chains contained in the pieces for the chain placeholders, e.g. ('CER', 'Rb'): (5, 1)
-# SIMPLIFY: computed for every piece at import, only gui/ipl.py asks whether a piece has a chain site:
-#   bool(chain_placeholders(piece_smiles(p)))
-CHAINS_IN_PIECES: dict[tuple[str, str], tuple[int, int]] = _implicit_chains()
 
 # cores for which isoprenoid chains are specified in isoprene units instead of carbon atoms (e.g. MK(7:7))
 CHAINS_IN_ISOPRENE_UNITS: set[str] = {
@@ -156,6 +143,21 @@ def core_with_sites(backbone: str, **sites: str) -> str:
 def pieces_in_groups(groups: tuple[str, ...]) -> dict[str, str]:
     """abbreviation -> SMILES of the pieces in the groups (e.g. HEAD_GROUPS), in the order of pieces.json"""
     return {e['abbreviation']: e['SMILES'] for g in groups for e in PIECES_BY_GROUP[g]}
+
+
+@lru_cache(maxsize=None)
+def takes_chains(piece: str) -> bool:
+    """Whether chains can be attached to the piece (core or head group with chain placeholders)"""
+    return piece in ABBREVIATIONS and bool(chain_placeholders(piece_smiles(piece)))
+
+
+def core_class(core: str) -> str:
+    """Class of a core (CORE_CLASS_NAMES): Quinones, Carotenoids, Sterols (core lipids ST and SE), Lipid cores for
+    the others"""
+    group = ABBREVIATION_TO_GROUP.get(core)
+    if group in ('quinones', 'carotenoids'):
+        return group.capitalize()
+    return 'Sterols' if group == 'core lipids' and core.startswith(('ST ', 'SE ')) else 'Lipid cores'
 
 
 if __name__ == '__main__':

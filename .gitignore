@@ -18,4 +18,5 @@ _GuaymasSurface/
 /LipidCalculator/_GuaymasSurface/
 
 # local-only code kept for reference (was gitignored before the restructure)
-attic/untracked/
+attic/
+scripts/

@@ -46,7 +46,7 @@ TABLES
   lm_category/lm_main_class/lm_sub_class with lm_class_source ('inchikey', 'sum composition' or, for compounds
   without match, 'inferred (lipid class)' or 'inferred (head groups)' from the matched compounds of the same lipid
   class or the same head groups in the same category; tetraethers by a rule on their head groups, 'rule (head
-  groups)', see tetraether_class; otherwise empty),
+  groups)', see lmsd.tetraether_class; otherwise empty),
   lm_taxonomy (NCBI taxonomy IDs) and lm_citations (PubMed IDs) of the records with the same structure
 - failures: combinations that could not be built, with the error
 - settings: the rules used to create the atlas, the library, LMSD and the date
@@ -59,24 +59,22 @@ import logging
 import multiprocessing
 import os
 import sqlite3
-import warnings
 from collections import Counter, defaultdict
-from functools import lru_cache
 from datetime import datetime
 
-from rdkit import Chem, RDLogger
+from rdkit import Chem
 from tqdm import tqdm
 
+from LipidCalculator.logging_utils import default_workers, quiet
 from LipidCalculator.structures.assembly import RULES_FILE, AssemblyRules
 from LipidCalculator.structures.chains import Chain, spread
-from LipidCalculator.structures.pieces import HEAD_GROUPS, pieces_in_groups, piece_smiles
+from LipidCalculator.structures.pieces import piece_smiles
 from LipidCalculator.structures.placeholders import chain_placeholders
-from LipidCalculator.analysis.kendrick import kendrick_mass, kendrick_mass_defect, nominal_mass
-from LipidCalculator.databases.lmsd import FIELDS, LMSD
+from LipidCalculator.analysis.kendrick import formula_properties
+from LipidCalculator.databases.lmsd import FIELDS, LMSD, infer_classes
 from LipidCalculator.nomenclature import all_names
 from LipidCalculator.structures.lipid import Lipid
 from LipidCalculator.nomenclature.conventions.goslin import normalize as normalize_shorthand
-from LipidCalculator.nomenclature.vocabulary import CORES_BY_BACKBONE
 from LipidCalculator.databases.reference_library import REFERENCE_LIBRARY_PATH, ReferenceLibrary
 
 logger = logging.getLogger(__name__)
@@ -89,15 +87,6 @@ NAME_CONVENTIONS: tuple[str, ...] = ('standard', 'piece_list', 'lipidcalculator'
 # ---------------------------------------------------------------------------------------------------------------------
 # compound properties
 # ---------------------------------------------------------------------------------------------------------------------
-# SIMPLIFY: logger silencing repeated in attestation._init_worker, kendrick_overview.write_kmd_overview and tests; one
-#   helper (and one worker-count default instead of the copies here and in attestation.build_attestation)
-def _quiet() -> None:
-    """Silence RDKit and the warnings of the IPL generation (also in the worker processes)"""
-    RDLogger.DisableLog('rdApp.*')
-    logging.disable(logging.WARNING)
-    warnings.simplefilter('ignore')
-
-
 def _species_fallback(lipid: Lipid) -> Lipid:
     """Split a sum composition so that every chain contains at least the carbons and double bonds of its piece (the
     even split of build_lipid may put a double bond of the core into the wrong chain)"""
@@ -110,16 +99,6 @@ def _species_fallback(lipid: Lipid) -> Lipid:
                                                 zip(spread(chain.carbons, n), dbs, spread(chain.hydroxy, n))))
 
 
-def aromaticity_index(c: Counter, modified: bool = False) -> float:
-    """AI (or AI_mod with half of the O) of Koch & Dittmar (2006), 0 if not defined"""
-    o = c['O'] / 2 if modified else c['O']
-    numerator = 1 + c['C'] - o - c['S'] - c['H'] / 2
-    denominator = c['C'] - o - c['S'] - c['N'] - c['P']
-    return round(numerator / denominator, 4) if numerator > 0 and denominator > 0 else 0.
-
-
-# SIMPLIFY: DBE, Kendrick mass and KMD are computed here and again in analysis/kendrick.kmd_row; one
-#   formula_properties(composition) (with aromaticity_index)
 def compound_row(category: str, lipid: Lipid) -> dict:
     """All properties of the lipid for the compounds table"""
     try:
@@ -138,7 +117,7 @@ def compound_row(category: str, lipid: Lipid) -> dict:
 
     comp = Counter(a.GetSymbol() for a in Chem.AddHs(mol).GetAtoms())
     mass = float(lipid.mass)
-    km = float(kendrick_mass(mass))
+    props = formula_properties(dict(comp), mass)
     inchi = Chem.MolToInchi(mol)
     row = {f'name_{k}': names.get(k) for k in NAME_CONVENTIONS}
     row.update(
@@ -156,12 +135,12 @@ def compound_row(category: str, lipid: Lipid) -> dict:
         charge=Chem.GetFormalCharge(mol),
         **{el: comp[el] for el in 'CHNOPS'},
         other_elements=json.dumps({el: n for el, n in comp.items() if el not in 'CHNOPS'}) or None,
-        DBE=comp['C'] - comp['H'] / 2 + (comp['N'] + comp['P']) / 2 + 1,
-        AI=aromaticity_index(comp),
-        AI_mod=aromaticity_index(comp, modified=True),
-        KM=round(km, 6),
-        KMD=round(float(kendrick_mass_defect(km)), 6),
-        KMD_nominal=round(nominal_mass(dict(comp)) - km, 6),
+        DBE=props['DBE'],
+        AI=props['AI'],
+        AI_mod=props['AI_mod'],
+        KM=round(float(props['KM']), 6),
+        KMD=round(float(props['KMD']), 6),
+        KMD_nominal=round(float(props['KMD (nominal)']), 6),
         smiles=Chem.MolToSmiles(mol),
         inchi=inchi,
         inchikey=Chem.InchiToInchiKey(inchi) if inchi else None,
@@ -298,7 +277,7 @@ def build_compounds(con: sqlite3.Connection, rules: AssemblyRules, n_workers: in
         failures.clear()
 
     results = map(_build, jobs) if n_workers <= 1 else None
-    pool = multiprocessing.Pool(n_workers, initializer=_quiet) if n_workers > 1 else None
+    pool = multiprocessing.Pool(n_workers, initializer=quiet) if n_workers > 1 else None
     try:
         if pool is not None:
             results = pool.imap_unordered(_build, jobs, chunksize=32)
@@ -345,78 +324,20 @@ def _join(values, sep: str = '; ') -> str | None:
     return sep.join(out) or None
 
 
-def _backbone(core: str, category: str) -> str:
-    """Backbone of the core for the inference of LIPID MAPS classes: glycerol (DAG, DEG, AEG), sphingoid base (CER,
-    DHCER, PCER), see vocabulary.CORES_BY_BACKBONE, tetraethers, otherwise the core itself"""
-    # return backbone type if core is one of the entries of that backbone or None
-    if backbone := next(
-            (b for b, cores in CORES_BY_BACKBONE.items() if core in cores), None
-    ):
-        return backbone
-    return 'tetraethers' if category == 'tetraethers' else core
-
-
-# LIPID MAPS classes of tetraethers (category, main class, sub class) as in LMSD
-TETRAETHER_CLASSES: dict[str, tuple[str, str, str | None]] = {
-    'bare': ('Glycerolipids [GL]', 'Diradylglycerols [GL02]', 'Di-glycerol tetraethers [GL0205]'),
-    'glycan': ('Glycerolipids [GL]', 'Diradylglycerols [GL02]', 'Di-glycerol tetraether glycans [GL0206]'),
-    'phospho': ('Glycerophospholipids [GP]', 'Di-glycerol tetraether phospholipids (caldarchaeols) [GP18]', None),
-    'nonitol phospho': ('Glycerophospholipids [GP]', 'Glycerol-nonitol tetraether phospholipids [GP19]', None),
-}
-
-
-@lru_cache(maxsize=None)
-def _head_type(head: str) -> str | None:
-    """'phospho' (contains P), 'calditol', 'glycan' (sugar: ring with an O) or None"""
-    smiles = pieces_in_groups(HEAD_GROUPS)[head]
-    mol = Chem.MolFromSmiles(smiles)
-    if any(a.GetSymbol() == 'P' for a in mol.GetAtoms()):
-        return 'phospho'
-    if 'Calditol' in head:
-        return 'calditol'
-    rings = mol.GetRingInfo().AtomRings()
-    if any(any(mol.GetAtomWithIdx(i).GetSymbol() == 'O' for i in ring) for ring in rings):
-        return 'glycan'
-    return None
-
-
-def tetraether_class(heads: str | None) -> tuple[str, str, str | None] | None:
-    """LIPID MAPS class of a tetraether by its head groups (space separated), like the records of LMSD: without head
-    group GL0205, a phosphate GP18 (GP19 with calditol, the nonitol of GDNTs), otherwise a sugar or calditol GL0206,
-    None if the head groups are neither (e.g. MeO, Ac, amines)"""
-    if not heads:
-        return TETRAETHER_CLASSES['bare']
-    types = {_head_type(h) for h in heads.split()}
-    if 'phospho' in types:
-        return TETRAETHER_CLASSES['nonitol phospho' if 'calditol' in types else 'phospho']
-    if types & {'glycan', 'calditol'}:
-        return TETRAETHER_CLASSES['glycan']
-    return None
-
-
-# SIMPLIFY: four jobs (matching, Goslin names, three-pass class inference, database writes) that pass data through
-#   private keys (_lipid_class, _heads) of the update dicts; split into annotate / infer_classes / write, the class
-#   inference (_backbone, TETRAETHER_CLASSES, _head_type, tetraether_class) could move to databases/lmsd.py
-def match_lmsd(con: sqlite3.Connection, lmsd: LMSD) -> None:
-    """(Re)write lmsd_entries and lmsd_matches and the LIPID MAPS columns of the compounds: the names in shorthand
-    notation, the classification of the matched LMSD records (by structure, otherwise by sum composition, otherwise
-    the most frequent classification of the matched compounds of the same lipid class or head groups), organisms and
-    citations of the records with the same structure"""
-    con.execute('DELETE FROM lmsd_matches')
-    con.execute('DELETE FROM lmsd_entries')
-    compounds = con.execute('SELECT id, inchikey, name_lipidmaps, lipid_class, heads, core, category FROM compounds'
-                            ).fetchall()
-    used: set[str] = set()
-    matches, updates = [], {}
-    for cid, inchikey, name, lipid_class, heads, core, category in tqdm(compounds, desc='matching LIPID MAPS (LMSD)'):
+def lmsd_annotations(compounds: list[tuple], lmsd: LMSD) -> tuple[dict[int, dict], list[tuple[int, str, str]]]:
+    """LIPID MAPS columns of the compounds (id, inchikey, name_lipidmaps): the names in shorthand notation, the
+    classification of the matched LMSD records (by structure, otherwise by sum composition; lm_class_source None
+    without match, see lmsd.infer_classes), organisms and citations of the records with the same structure; and the
+    matches (compound id, LIPID MAPS ID, match type)"""
+    matches, annotations = [], {}
+    for cid, inchikey, name in tqdm(compounds, desc='matching LIPID MAPS (LMSD)'):
         found = lmsd.matches(inchikey, name)
         matches.extend((cid, lm_id, kind) for lm_id, kind in found.items())
-        used.update(found)
         by_structure = [i for i, kind in found.items() if kind == 'inchikey']
         source = 'inchikey' if by_structure else 'sum composition' if found else None
         # sum composition as LMSD writes it, Goslin's spelling for lipids that are not in LMSD
         abbreviations = Counter(lmsd.entries[i]['abbreviation'] for i in found if lmsd.entries[i]['abbreviation'])
-        updates[cid] = dict(
+        annotations[cid] = dict(
             name_goslin=normalize_shorthand(name) if name else None,
             lm_abbreviation=abbreviations.most_common(1)[0][0] if abbreviations else
             normalize_shorthand(name, 'species') if name else None,
@@ -425,41 +346,36 @@ def match_lmsd(con: sqlite3.Connection, lmsd: LMSD) -> None:
             lm_class_source=source,
             lm_taxonomy=_join(lmsd.entries[i]['taxonomy'] for i in by_structure),
             lm_citations=_join(lmsd.entries[i]['citation'] for i in by_structure),
-            _lipid_class=lipid_class, _heads=(heads, _backbone(core, category)),
         )
-    # compounds without matches: the most frequent classification of the matched compounds of the same lipid class,
-    # otherwise of the same head groups on the same backbone (glycerol, sphingoid base, tetraether, ...), there
-    # without the sub class, which depends on the core (diacyl/alkyl, dihydro, ...), except for tetraethers; not by the
-    # core alone, the head group decides the class (e.g. 2Gly-Archaeol is not a glycerophosphocholine)
-    for key, label in (('_lipid_class', 'inferred (lipid class)'), ('_heads', 'inferred (head groups)')):
-        counts: dict[str, Counter] = defaultdict(Counter)
-        for u in updates.values():
-            if u['lm_class_source'] in ('inchikey', 'sum composition'):
-                counts[u[key]][(u['lm_category'], u['lm_main_class'], u['lm_sub_class'])] += 1
-        for u in updates.values():
-            if u['lm_class_source'] is None and counts.get(u[key]):
-                category, main_class, sub_class = counts[u[key]].most_common(1)[0][0]
-                if key == '_heads' and u[key][1] != 'tetraethers':
-                    sub_class = None
-                u.update(lm_category=category, lm_main_class=main_class, lm_sub_class=sub_class,
-                         lm_class_source=label)
-    # tetraethers that are still unclassified (LMSD has only a few): by the head groups, like LMSD classifies them
-    for u in updates.values():
-        if u['lm_class_source'] is None and u['_heads'][1] == 'tetraethers' \
-                and (classification := tetraether_class(u['_heads'][0])) is not None:
-            u.update(zip(('lm_category', 'lm_main_class', 'lm_sub_class'), classification),
-                     lm_class_source='rule (head groups)')
-    columns = [c for c in next(iter(updates.values()), {}) if not c.startswith('_')]
+    return annotations, matches
+
+
+def write_lmsd(con: sqlite3.Connection, lmsd: LMSD, annotations: dict[int, dict],
+               matches: list[tuple[int, str, str]]) -> None:
+    """Write the LIPID MAPS columns of the compounds, the matched records (lmsd_entries) and lmsd_matches"""
+    columns = list(next(iter(annotations.values()), {}))
     con.executemany(f'UPDATE compounds SET {", ".join(f"{c} = ?" for c in columns)} WHERE id = ?',
-                    [(*(u[c] for c in columns), cid) for cid, u in updates.items()])
+                    [(*(u[c] for c in columns), cid) for cid, u in annotations.items()])
     placeholders = ", ".join("?" * len(LMSD_COLUMNS))
     con.executemany(f'INSERT INTO lmsd_entries ({", ".join(LMSD_COLUMNS)}) VALUES ({placeholders})',
-                    [tuple(lmsd.entries[i].get(c) for c in LMSD_COLUMNS) for i in sorted(used)])
+                    [tuple(lmsd.entries[i].get(c) for c in LMSD_COLUMNS) for i in sorted({m[1] for m in matches})])
     con.executemany('INSERT INTO lmsd_matches VALUES (?, ?, ?)', matches)
     con.commit()
-    sources = Counter(u['lm_class_source'] for u in updates.values())
-    print(f'LIPID MAPS: {len({m[0] for m in matches})} of {len(compounds)} compounds matched ({len(used)} LMSD '
-          f'records), classification from {dict(sources)}')
+
+
+def match_lmsd(con: sqlite3.Connection, lmsd: LMSD) -> None:
+    """(Re)write lmsd_entries and lmsd_matches and the LIPID MAPS columns of the compounds (lmsd_annotations), the
+    classification of compounds without match inferred from the matched ones (lmsd.infer_classes)"""
+    con.execute('DELETE FROM lmsd_matches')
+    con.execute('DELETE FROM lmsd_entries')
+    compounds = con.execute('SELECT id, inchikey, name_lipidmaps, lipid_class, heads, core, category FROM compounds'
+                            ).fetchall()
+    annotations, matches = lmsd_annotations([c[:3] for c in compounds], lmsd)
+    infer_classes(annotations, {cid: tuple(rest) for cid, _, _, *rest in compounds})
+    write_lmsd(con, lmsd, annotations, matches)
+    sources = Counter(u['lm_class_source'] for u in annotations.values())
+    print(f'LIPID MAPS: {len({m[0] for m in matches})} of {len(compounds)} compounds matched '
+          f'({len({m[1] for m in matches})} LMSD records), classification from {dict(sources)}')
 
 
 def summarize_sources(con: sqlite3.Connection) -> None:
@@ -498,9 +414,9 @@ def build_atlas(path_db: str, rules: AssemblyRules | None = None, library: str |
     if overwrite and os.path.exists(path_db):
         os.remove(path_db)
     if n_workers is None:
-        n_workers = max(1, (os.cpu_count() or 2) - 1)
+        n_workers = default_workers()
     rules = rules or AssemblyRules.load()
-    _quiet()
+    quiet()
     with sqlite3.connect(path_db) as con:
         con.executescript(SCHEMA)
         _migrate(con)

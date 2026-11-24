@@ -31,7 +31,7 @@ put on the positive part if there is one.
 from __future__ import annotations
 
 import re
-from typing import ItemsView, Iterable, Self
+from typing import Collection, ItemsView, Iterable, Self
 
 from rdkit.Chem import Mol, GetFormalCharge
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
@@ -64,8 +64,6 @@ def remove_charge(formula: str) -> str:
     return formula.strip('+-')
 
 
-# SIMPLIFY: lexer + eval could be a regex tokenizer (moderate payoff, needs care: the expression rules are tested in
-#   tests/test_expressions.py)
 def lexer(s: str) -> str:
     """
     Turn a sum formula into an algebraic expression by adding + and *
@@ -251,7 +249,6 @@ class Composition:
     - an rdkit molecule: Composition.from_mol(mol)
     - anything with a composition (Lipid, Compound, Mol, str, dict): Composition.from_any(x)
     """
-    _elements_sorting: list = 'C H'.split()
     _check_elements: bool = True
 
     def __init__(
@@ -365,11 +362,7 @@ class Composition:
             _has_neg_charge = False
         elif _has_neg_charge := ('-' in _els):
             _els.remove('-')
-        if 'C' in _els:
-            que = [el for el in self._elements_sorting if el in _els] + sorted(
-                el for el in _els if el not in self._elements_sorting)
-        else:
-            que = sorted(_els)
+        que = hill_order(_els)
         for el in que:
             ct = self.composition[el]
             if (is_pos := (ct > 0)) and (ct == 1):
@@ -540,7 +533,15 @@ class Composition:
         return self.__class__(self.composition.copy())
 
 
-# SIMPLIFY: repeats the element order of Composition.formula; one function
+def hill_order(elements: Collection[str]) -> list[str]:
+    """Elements in Hill order: C, H, then alphabetical if there is carbon, otherwise alphabetical"""
+    if 'C' in elements:
+        # generates sorting keys like (True, True, 'O') or (False, True, 'C')
+        # since False < True, this will sort C first, then H, then the rest alphabetically
+        return sorted(elements, key=lambda el: (el != 'C', el != 'H', el))
+    return sorted(elements)
+
+
 def hill_formula(composition: Composition | dict[str, int] | str, with_charge: bool = False) -> str:
     """
     Formula in Hill notation (C, H, then alphabetical; without C alphabetical), e.g. C5H15NO4P. with_charge: the
@@ -556,12 +557,8 @@ def hill_formula(composition: Composition | dict[str, int] | str, with_charge: b
         raise ValueError('composition must be a str, dict or Composition')
     charge = comp.get('+', 0) - comp.get('-', 0)
     comp = {el: n for el, n in comp.items() if el not in ('+', '-') and n != 0}
-    if 'C' in comp:
-        els = sorted(comp, key=lambda el: (el != 'C', el != 'H', el))
-    else:
-        els = sorted(comp)
     out = ''
-    for el in els:
+    for el in hill_order(comp):
         n = comp[el]
         n = int(n) if float(n).is_integer() else n
         out += el + (str(n) if n != 1 else '')

@@ -4,6 +4,7 @@ and the N-acyl chain."""
 from functools import lru_cache
 
 from LipidCalculator.structures.backbones import BACKBONES, SPHINGOID_BASES, SphingoidBase
+from LipidCalculator.structures.chains import Chain
 from LipidCalculator.structures.lipid import NotSupported
 from LipidCalculator.structures.pieces import CORE_VARIANTS, backbone_cores, core_with_sites, piece_smiles
 from LipidCalculator.structures.placeholders import chain_placeholders
@@ -65,3 +66,17 @@ def sphingoid_species(core: str, n: int, double_bonds: int) -> tuple[tuple[int, 
         if db_acyl > max(n_acyl - 2, 0):
             return None
     return (n_sph, db_sph), (n_acyl, db_acyl)
+
+
+def sum_composition(core: str, sphingoid: bool, carbons: int, double_bonds: int, hydroxy: int
+                    ) -> tuple[str, ...] | None:
+    """Sum composition of the chains of a lipid as the sum step of the assembly tree writes it: one chain, or for
+    ceramides (sphingoid) the sphingoid base and the N-acyl chain like LIPID MAPS names (e.g. 18:1;O2/16:0, see
+    sphingoid_species); None if they do not fit"""
+    if not sphingoid:
+        return (str(Chain(carbons, double_bonds, hydroxy=hydroxy)),)
+    split = sphingoid_species(core, carbons, double_bonds)
+    if split is None:
+        return None
+    (c_sph, db_sph), (c_acyl, db_acyl) = split
+    return str(Chain(c_sph, db_sph)), str(Chain(c_acyl, db_acyl, hydroxy=hydroxy))

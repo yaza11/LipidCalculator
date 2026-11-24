@@ -72,7 +72,7 @@ def theoretical_pattern(
     """
     ion = formula.copy() if isinstance(formula, Composition) else Composition(formula)
     if adduct is not None:
-        ion = (adduct if isinstance(adduct, Adduct) else Adduct(adduct)).ion_composition(ion)
+        ion = Adduct.from_any(adduct).ion_composition(ion)
     if not ion.charge:
         raise ValueError('the pattern is calculated for ions, provide an adduct or a charged formula')
     mzs, intensities = _merged_pattern(hill_formula(ion, with_charge=True), resolution)

@@ -18,16 +18,15 @@ import logging
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.optimize import Bounds, LinearConstraint, milp
-from scipy.sparse import csc_matrix
 
 from LipidCalculator import Adduct, Composition
 from LipidCalculator.chemistry.composition import hill_formula
-from LipidCalculator.chemistry.valences import SENIOR_VALENCES, VALENCE_ELECTRONS
+from LipidCalculator.chemistry.valences import VALENCE_ELECTRONS
 from LipidCalculator.formulas.constraints import FormulaConstraints, dbe_rule
 from LipidCalculator.formulas.element_bounds import Counts, parse_composition
-from LipidCalculator.formulas.milp import top_k_formulas
-from LipidCalculator.formulas.enumeration import LinearRule, enumerate_counts, to_compositions
+from LipidCalculator.formulas.milp import MilpModel, add_exclusion_cut, add_mass_error_rows, add_precursor_rules, \
+    top_k_formulas
+from LipidCalculator.formulas.enumeration import enumerate_counts, to_compositions
 from LipidCalculator.isotopes.carbon_range import carbon_range_from_i1_i0, isotope_ratio_i1_i0
 from LipidCalculator.isotopes.score import IsotopeScore, isotope_score, theoretical_pattern
 from LipidCalculator.chemistry.isotope_data import isotope_mass
@@ -44,13 +43,9 @@ def peak_key(mz: float) -> float:
     return round(float(mz), PEAK_KEY_DECIMALS)
 
 
-def _adduct(adduct: str | Adduct) -> Adduct:
-    return adduct if isinstance(adduct, Adduct) else Adduct(adduct)
-
-
 def ion_of(composition: Counts, adduct: str | Adduct) -> Counts:
     """Atoms of the ion of a neutral molecule with the adduct (Adduct.ion_composition as plain dict)"""
-    return parse_composition(_adduct(adduct).ion_composition(Composition(dict(composition))))[0]
+    return parse_composition(Adduct.from_any(adduct).ion_composition(Composition(dict(composition))))[0]
 
 
 def ion_formula(composition: Counts, charge: int) -> str:
@@ -314,7 +309,7 @@ def precursor_bounds(
     the number of C atoms from I(M+1) / I(M+0) of ms1 (mzs, intensities), min_ion_composition: atoms the ion must
     contain (e.g. union of pinned fragment formulas). Empty element ranges (low > high) if impossible.
     """
-    adduct = _adduct(adduct)
+    adduct = Adduct.from_any(adduct)
     adduct_atoms, charge = parse_composition(adduct.composition)
     elements = constraints.element_list
     lower, upper = constraints.bounds(adduct.mz_to_mass(mz))
@@ -355,7 +350,7 @@ def find_precursor_candidates(
     smallest m/z error first, at most n_max (None: all). Found by exact enumeration (enumerate_counts), the MILP of
     milp.py is the fallback for very large element spaces.
     """
-    adduct = _adduct(adduct)
+    adduct = Adduct.from_any(adduct)
     elements = constraints.element_list
     molecule_mass = adduct.mz_to_mass(mz)
     mass_tolerance = constraints.ms1_tolerance(mz) * abs(adduct.charge) / adduct.multiplicity
@@ -407,14 +402,14 @@ def score_candidate(
         weights: tuple[float, float] = (1., 1.)
 ) -> PrecursorCandidate:
     """Errors, rules, isotope score (with ms1) and MS2 assignment (with peaks) of a precursor composition"""
-    adduct = _adduct(adduct)
+    adduct = Adduct.from_any(adduct)
     charge = adduct.charge
     ion = ion_of(composition, adduct)
     molecule = Composition(dict(composition))
     mz_theoretical = adduct.mass_to_mz(molecule.mass)
     candidate = PrecursorCandidate(
         formula=hill_formula(composition), composition=composition,
-        adduct=getattr(adduct, 'adduct', None) or repr(adduct),
+        adduct=adduct.name,
         ion_formula=ion_formula(ion, charge), ion_composition=ion,
         error_ppm=(mz - mz_theoretical) / mz_theoretical * 1e6, error_mda=(mz - mz_theoretical) * 1e3,
         dbe=molecule.DBE, checks=constraints.check(composition)
@@ -496,7 +491,7 @@ def rank_candidates(
     fragment formulas (alternatives, differences) and are returned sorted by the combined score.
     ms1 / ms2: (mzs, intensities). Pinned fragment formulas restrict the precursor (fragments -> precursor).
     """
-    adduct = _adduct(adduct)
+    adduct = Adduct.from_any(adduct)
     charge = adduct.charge
     peaks = select_peaks(*ms2, precursor_mz=mz, max_peaks=max_peaks,
                          min_relative_intensity=min_relative_intensity) if ms2 is not None else []
@@ -519,8 +514,12 @@ def rank_candidates(
         compositions = [compositions[i] for i in best_idcs]
     candidates = [score_candidate(composition, mz, adduct, constraints, ms1, peaks, pinned, differences, weights)
                   for composition in compositions]
-    return sorted(candidates, key=lambda candidate: (-np.nan_to_num(candidate.score, nan=-1.),
-                                                     abs(candidate.error_ppm)))
+    return sorted(candidates, key=_candidate_order)
+
+
+def _candidate_order(candidate: PrecursorCandidate) -> tuple[float, float]:
+    """Sort key of candidates: best score first (without score last), then smallest m/z error"""
+    return -np.nan_to_num(candidate.score, nan=-1.), abs(candidate.error_ppm)
 
 
 def union_of_pinned(pinned: dict[float, str] | None) -> Counts:
@@ -533,64 +532,150 @@ def union_of_pinned(pinned: dict[float, str] | None) -> Counts:
 
 
 # ---- joint MILP --------------------------------------------------------------------------------------------------
-class _Model:
-    """
-    Small builder of a sparse mixed integer linear program for scipy.optimize.milp. Variables are referred to by their
-    index (returned by add_variable), constraints are rows lower <= sum(coefficient * variable) <= upper.
-    """
-
-    def __init__(self):
-        self.variable_lower, self.variable_upper, self.integrality, self.cost = [], [], [], []
-        self.rows: list[dict[int, float]] = []  # variable index -> coefficient
-        self.row_lower, self.row_upper = [], []
-
-    def add_variable(self, lower: float, upper: float, integer: bool = True, cost: float = 0.) -> int:
-        self.variable_lower.append(lower)
-        self.variable_upper.append(upper)
-        self.integrality.append(int(integer))
-        self.cost.append(cost)
-        return len(self.variable_lower) - 1
-
-    def add_row(self, coefficients: dict[int, float], lower: float = -np.inf, upper: float = np.inf):
-        self.rows.append(coefficients)
-        self.row_lower.append(lower)
-        self.row_upper.append(upper)
-
-    def add_rule(self, rule: LinearRule, count_variables: dict[str, int]):
-        """Linear rule on element counts (count_variables: element -> index of the variable of its count)"""
-        coefficients, lower_limit, upper_limit = rule
-        self.add_row({count_variables[el]: coefficient for el, coefficient in coefficients.items()
-                      if el in count_variables},
-                     -np.inf if lower_limit is None else lower_limit, np.inf if upper_limit is None else upper_limit)
-
-    def fix(self, variable: int, value: float):
-        self.variable_lower[variable] = self.variable_upper[variable] = value
-
-    def solve(self, time_limit: float = None):
-        values, row_idcs, column_idcs = [], [], []
-        for row_idx, coefficients in enumerate(self.rows):
-            for variable, coefficient in coefficients.items():
-                if coefficient:
-                    row_idcs.append(row_idx)
-                    column_idcs.append(variable)
-                    values.append(coefficient)
-        matrix = csc_matrix((values, (row_idcs, column_idcs)), shape=(len(self.rows), len(self.variable_lower)))
-        options = dict(disp=False)
-        if time_limit is not None:
-            options['time_limit'] = time_limit
-        problem = dict(c=np.array(self.cost), integrality=np.array(self.integrality),
-                       bounds=Bounds(np.array(self.variable_lower, dtype=float),
-                                     np.array(self.variable_upper, dtype=float)),
-                       constraints=LinearConstraint(matrix, np.array(self.row_lower, dtype=float),
-                                                    np.array(self.row_upper, dtype=float)))
-        result = milp(options=options, **problem)
-        if result.status == 4:  # presolve problems, as in milp.py
-            result = milp(options=options | dict(presolve=False), **problem)
-        return result
+@dataclass
+class _JointPrecursor:
+    """Precursor in the joint MILP: elements (those of the constraints and of the adduct), variable of the count of each
+    element in the neutral molecule, its bounds and the largest counts in the ion"""
+    elements: list[str]
+    count: dict[str, int]
+    bounds: dict[str, tuple[int, int]]
+    adduct_atoms: Counts
+    charge: int
+    multiplicity: int
+    max_ion_counts: dict[str, int]
 
 
-# SIMPLIFY: about 170 lines; split into precursor, peaks, differences and enumeration helpers; the candidate sort key is
-#   the same as in rank_candidates
+def _add_joint_precursor(
+        model: MilpModel,
+        mz: float,
+        adduct: Adduct,
+        constraints: FormulaConstraints,
+        ms1: tuple | None,
+        precursor_error_weight: float
+) -> _JointPrecursor | None:
+    """Counts, relative m/z error and rules of the neutral precursor (as find_precursor_candidates), None if the
+    precursor_bounds are empty"""
+    adduct_atoms, charge = parse_composition(adduct.composition)
+    multiplicity = adduct.multiplicity
+    elements = constraints.element_list
+    all_elements = elements + [el for el in adduct_atoms if el not in elements]
+    lower, upper = precursor_bounds(mz, adduct, constraints, ms1)
+    bounds = {el: (lower[i], upper[i]) for i, el in enumerate(elements)}
+    bounds |= {el: (0, 0) for el in all_elements if el not in elements}
+    if any(low > high for low, high in bounds.values()):
+        return None
+    count = {el: model.add_variable(*bounds[el]) for el in all_elements}
+    precursor_error = model.add_variable(0., 1., integer=False, cost=precursor_error_weight)
+    # precursor mass: |multiplicity * mass of the molecule - measured| <= tolerance * precursor_error
+    add_mass_error_rows(model, list(count.values()), [isotope_mass(el) * multiplicity for el in all_elements],
+                        precursor_error, adduct.mz_to_mass(mz) * multiplicity,
+                        constraints.ms1_tolerance(mz) * abs(charge))
+    # rules of the neutral precursor (as in milp.py)
+    count_of_elements = {el: count[el] for el in elements}
+    for rule in constraints.linear_rules(elements):  # DBE range and ratios
+        model.add_rule(rule, count_of_elements)
+    exclusive = [elements.index(el) for el in constraints.exclusive_elements if el in elements]
+    add_precursor_rules(model, elements, list(count_of_elements.values()), [bounds[el][1] for el in elements],
+                        constraints.lewis, constraints.senior, exclusive or None)
+    max_ion_counts = {el: bounds[el][1] * multiplicity + adduct_atoms.get(el, 0) for el in all_elements}
+    return _JointPrecursor(all_elements, count, bounds, adduct_atoms, charge, multiplicity, max_ion_counts)
+
+
+def _add_joint_peak(
+        model: MilpModel,
+        precursor: _JointPrecursor,
+        peak_mz: float,
+        relative_intensity: float,
+        constraints: FormulaConstraints,
+        fragment_error_weight: float,
+        pinned_formula: str | None
+) -> tuple[int, dict[str, int]]:
+    """Fragment of a peak as subformula of the precursor ion, as (is_explained, fragment_count) variables"""
+    elements, charge = precursor.elements, precursor.charge
+    fragment_tolerance = constraints.ms2_tolerance(peak_mz) * abs(charge)
+    fragment_atoms_mass = Adduct.from_charge(charge).mz_to_mass(peak_mz)
+    # big M: switches the mass rows off for unexplained peaks
+    big_m = fragment_atoms_mass + fragment_tolerance + 1.
+    is_explained = model.add_variable(0, 1, cost=-relative_intensity)
+    fragment_count = {el: model.add_variable(0, max(0, min(precursor.max_ion_counts[el],
+                                                           int(fragment_atoms_mass / isotope_mass(el)) + 1)))
+                      for el in elements}
+    fragment_error = model.add_variable(0., np.inf, integer=False,
+                                        cost=fragment_error_weight * relative_intensity / fragment_tolerance)
+    for el in elements:
+        # subformula of the ion: fragment count <= multiplicity * precursor count + atoms of the adduct
+        model.add_row({fragment_count[el]: 1, precursor.count[el]: -precursor.multiplicity},
+                      upper=precursor.adduct_atoms.get(el, 0))
+        # no atoms if the peak is not explained
+        model.add_row({fragment_count[el]: 1, is_explained: -max(precursor.max_ion_counts[el], 1)}, upper=0)
+    fragment_mass_row = {fragment_count[el]: isotope_mass(el) for el in elements}
+    # if explained: |fragment mass - measured| <= tolerance and fragment_error >= |fragment mass - measured|
+    model.add_row(fragment_mass_row | {is_explained: big_m},
+                  upper=fragment_atoms_mass + fragment_tolerance + big_m)
+    model.add_row(fragment_mass_row | {is_explained: -big_m},
+                  lower=fragment_atoms_mass - fragment_tolerance - big_m)
+    model.add_row({fragment_error: 1} | {variable: -mass for variable, mass in fragment_mass_row.items()}
+                  | {is_explained: -big_m}, lower=-fragment_atoms_mass - big_m)
+    model.add_row({fragment_error: 1} | fragment_mass_row | {is_explained: -big_m},
+                  lower=fragment_atoms_mass - big_m)
+    # RDBE of the fragment ion (also fulfilled by the empty fragment)
+    model.add_rule(dbe_rule(elements, constraints.fragment_min_dbe), fragment_count)
+    if not constraints.allow_radical_fragments:
+        # even-electron ion: valence electrons - charge even (only if explained)
+        half_electrons = model.add_variable(0, sum(VALENCE_ELECTRONS[el] * precursor.max_ion_counts[el]
+                                                   for el in elements))
+        model.add_row({fragment_count[el]: VALENCE_ELECTRONS[el] for el in elements}
+                      | {half_electrons: -2, is_explained: -charge}, 0, 0)
+    if pinned_formula is not None:
+        pinned_composition, _ = parse_composition(pinned_formula)
+        if any(el not in elements for el in pinned_composition):
+            raise ValueError(f'pinned formula {pinned_formula} contains elements the precursor can not have')
+        model.fix(is_explained, 1)
+        for el in elements:
+            model.fix(fragment_count[el], pinned_composition.get(el, 0))
+    return is_explained, fragment_count
+
+
+def _add_joint_differences(
+        model: MilpModel,
+        elements: list[str],
+        differences: list[PeakDifference],
+        is_explained_of_peaks: dict[float, int],
+        fragment_count_of_peaks: dict[float, dict[str, int]]
+):
+    """Both peaks of a difference are explained, the lower one is a fragment of the higher one or differs by the loss"""
+    for difference in differences:
+        key_high, key_low = peak_key(difference.mz_high), peak_key(difference.mz_low)
+        if key_high not in fragment_count_of_peaks or key_low not in fragment_count_of_peaks:
+            continue
+        model.variable_lower[is_explained_of_peaks[key_high]] = 1
+        model.variable_lower[is_explained_of_peaks[key_low]] = 1
+        counts_high, counts_low = fragment_count_of_peaks[key_high], fragment_count_of_peaks[key_low]
+        loss = None if difference.formula is None else parse_composition(difference.formula)[0]
+        for el in elements:
+            if loss is None:  # the lower peak is a fragment of the higher one
+                model.add_row({counts_low[el]: 1, counts_high[el]: -1}, upper=0)
+            else:  # high - low = loss
+                model.add_row({counts_high[el]: 1, counts_low[el]: -1}, loss.get(el, 0), loss.get(el, 0))
+
+
+def _enumerate_joint_precursors(model: MilpModel, precursor: _JointPrecursor, n_solutions: int,
+                                time_limit: float | None) -> list[Counts]:
+    """The n_solutions best precursors: earlier solutions are excluded by at least one different element count"""
+    count_variables = [precursor.count[el] for el in precursor.elements]
+    lower, upper = zip(*(precursor.bounds[el] for el in precursor.elements))
+    solutions: list[Counts] = []
+    for _ in range(n_solutions):
+        result = model.solve(time_limit)
+        if result.x is None or result.status not in (0, 1):
+            logger.info(f'joint search stopped after {len(solutions)} solutions: {result.message}')
+            break
+        solution = {el: int(round(result.x[precursor.count[el]])) for el in precursor.elements}
+        solutions.append({el: count for el, count in solution.items() if count})
+        add_exclusion_cut(model, count_variables, list(lower), list(upper), list(solution.values()))
+    return solutions
+
+
 def joint_search(
         mz: float,
         adduct: str | Adduct,
@@ -624,144 +709,24 @@ def joint_search(
     - auxiliary integers for the parity rules (Lewis, Senior, even-electron fragments) and binaries for the exclusive
       elements and the exclusion of earlier solutions
     """
-    adduct = _adduct(adduct)
-    adduct_atoms, charge = parse_composition(adduct.composition)
-    multiplicity = adduct.multiplicity
+    adduct = Adduct.from_any(adduct)
     peaks = select_peaks(*ms2, precursor_mz=mz, max_peaks=max_peaks, min_relative_intensity=min_relative_intensity)
     pinned = {peak_key(mz_pinned): formula for mz_pinned, formula in (pinned or {}).items()}
     differences = differences or []
-    elements = constraints.element_list
-    all_elements = elements + [el for el in adduct_atoms if el not in elements]
-    lower, upper = precursor_bounds(mz, adduct, constraints, ms1)
-    precursor_count_bounds = {el: (lower[i], upper[i]) for i, el in enumerate(elements)}
-    precursor_count_bounds |= {el: (0, 0) for el in all_elements if el not in elements}
-    if any(low > high for low, high in precursor_count_bounds.values()):
+    model = MilpModel()
+    precursor = _add_joint_precursor(model, mz, adduct, constraints, ms1, precursor_error_weight)
+    if precursor is None:
         return []
-    fragment_adduct = Adduct.from_charge(charge)
-
-    model = _Model()
-    precursor_count = {el: model.add_variable(*precursor_count_bounds[el]) for el in all_elements}
-    precursor_tolerance = constraints.ms1_tolerance(mz) * abs(charge)
-    precursor_error = model.add_variable(0., 1., integer=False, cost=precursor_error_weight)
-    # precursor mass: |multiplicity * mass of the molecule - measured| <= tolerance * precursor_error
-    target_mass = adduct.mz_to_mass(mz) * multiplicity
-    scaled_mass_row = {precursor_count[el]: isotope_mass(el) * multiplicity / precursor_tolerance
-                       for el in all_elements}
-    model.add_row(scaled_mass_row | {precursor_error: -1.}, upper=target_mass / precursor_tolerance)
-    model.add_row({variable: -coefficient for variable, coefficient in scaled_mass_row.items()}
-                  | {precursor_error: -1.}, upper=-target_mass / precursor_tolerance)
-    # rules of the neutral precursor (as in milp.py)
-    precursor_count_of_elements = {el: precursor_count[el] for el in elements}
-    for rule in constraints.linear_rules(elements):  # DBE range and ratios
-        model.add_rule(rule, precursor_count_of_elements)
-    if constraints.lewis:
-        # sum of valence electrons even: sum = 2 * half_valence_electrons
-        half_valence_electrons = model.add_variable(0, sum(
-            VALENCE_ELECTRONS[el] * precursor_count_bounds[el][1] for el in elements))
-        model.add_row({precursor_count[el]: VALENCE_ELECTRONS[el] for el in elements}
-                      | {half_valence_electrons: -2}, 0, 0)
-    if constraints.senior:
-        # sum of valences even, at least twice the highest valence, n atoms need n - 1 bonds
-        half_valence_sum = model.add_variable(0, sum(
-            SENIOR_VALENCES[el] * precursor_count_bounds[el][1] for el in elements))
-        model.add_row({precursor_count[el]: SENIOR_VALENCES[el] for el in elements} | {half_valence_sum: -2}, 0, 0)
-        model.add_row({precursor_count[el]: SENIOR_VALENCES[el] for el in elements},
-                      lower=2 * max(SENIOR_VALENCES[el] for el in elements))
-        model.add_row({precursor_count[el]: SENIOR_VALENCES[el] - 2 for el in elements}, lower=-2)
-    exclusive_elements = [el for el in constraints.exclusive_elements if el in elements]
-    if exclusive_elements:
-        # binary per element: the element may be present, at most one of them
-        may_be_present = [model.add_variable(0, 1) for _ in exclusive_elements]
-        for el, present in zip(exclusive_elements, may_be_present):
-            model.add_row({precursor_count[el]: 1, present: -precursor_count_bounds[el][1]}, upper=0)
-        model.add_row({present: 1 for present in may_be_present}, upper=1)
-
-    # fragments of the peaks
     total_intensity = sum(intensity for _, intensity in peaks) or 1.
     is_explained_of_peaks: dict[float, int] = {}
     fragment_count_of_peaks: dict[float, dict[str, int]] = {}
-    max_ion_counts = {el: precursor_count_bounds[el][1] * multiplicity + adduct_atoms.get(el, 0)
-                      for el in all_elements}
     for peak_mz, intensity in peaks:
         key = peak_key(peak_mz)
-        relative_intensity = intensity / total_intensity
-        fragment_tolerance = constraints.ms2_tolerance(peak_mz) * abs(charge)
-        fragment_atoms_mass = fragment_adduct.mz_to_mass(peak_mz)
-        # big M: switches the mass rows off for unexplained peaks
-        big_m = fragment_atoms_mass + fragment_tolerance + 1.
-        is_explained = model.add_variable(0, 1, cost=-relative_intensity)
-        fragment_count = {el: model.add_variable(0, max(0, min(max_ion_counts[el],
-                                                               int(fragment_atoms_mass / isotope_mass(el)) + 1)))
-                          for el in all_elements}
-        fragment_error = model.add_variable(0., np.inf, integer=False,
-                                            cost=fragment_error_weight * relative_intensity / fragment_tolerance)
-        is_explained_of_peaks[key], fragment_count_of_peaks[key] = is_explained, fragment_count
-        for el in all_elements:
-            # subformula of the ion: fragment count <= multiplicity * precursor count + atoms of the adduct
-            model.add_row({fragment_count[el]: 1, precursor_count[el]: -multiplicity},
-                          upper=adduct_atoms.get(el, 0))
-            # no atoms if the peak is not explained
-            model.add_row({fragment_count[el]: 1, is_explained: -max(max_ion_counts[el], 1)}, upper=0)
-        fragment_mass_row = {fragment_count[el]: isotope_mass(el) for el in all_elements}
-        # if explained: |fragment mass - measured| <= tolerance and fragment_error >= |fragment mass - measured|
-        model.add_row(fragment_mass_row | {is_explained: big_m},
-                      upper=fragment_atoms_mass + fragment_tolerance + big_m)
-        model.add_row(fragment_mass_row | {is_explained: -big_m},
-                      lower=fragment_atoms_mass - fragment_tolerance - big_m)
-        model.add_row({fragment_error: 1} | {variable: -mass for variable, mass in fragment_mass_row.items()}
-                      | {is_explained: -big_m}, lower=-fragment_atoms_mass - big_m)
-        model.add_row({fragment_error: 1} | fragment_mass_row | {is_explained: -big_m},
-                      lower=fragment_atoms_mass - big_m)
-        # RDBE of the fragment ion (also fulfilled by the empty fragment)
-        model.add_rule(dbe_rule(all_elements, constraints.fragment_min_dbe), fragment_count)
-        if not constraints.allow_radical_fragments:
-            # even-electron ion: valence electrons - charge even (only if explained)
-            half_electrons = model.add_variable(0, sum(VALENCE_ELECTRONS[el] * max_ion_counts[el]
-                                                       for el in all_elements))
-            model.add_row({fragment_count[el]: VALENCE_ELECTRONS[el] for el in all_elements}
-                          | {half_electrons: -2, is_explained: -charge}, 0, 0)
-        if key in pinned:
-            pinned_composition, _ = parse_composition(pinned[key])
-            if any(el not in all_elements for el in pinned_composition):
-                raise ValueError(f'pinned formula {pinned[key]} contains elements the precursor can not have')
-            model.fix(is_explained, 1)
-            for el in all_elements:
-                model.fix(fragment_count[el], pinned_composition.get(el, 0))
-    for difference in differences:
-        key_high, key_low = peak_key(difference.mz_high), peak_key(difference.mz_low)
-        if key_high not in fragment_count_of_peaks or key_low not in fragment_count_of_peaks:
-            continue
-        model.variable_lower[is_explained_of_peaks[key_high]] = 1
-        model.variable_lower[is_explained_of_peaks[key_low]] = 1
-        counts_high, counts_low = fragment_count_of_peaks[key_high], fragment_count_of_peaks[key_low]
-        loss = None if difference.formula is None else parse_composition(difference.formula)[0]
-        for el in all_elements:
-            if loss is None:  # the lower peak is a fragment of the higher one
-                model.add_row({counts_low[el]: 1, counts_high[el]: -1}, upper=0)
-            else:  # high - low = loss
-                model.add_row({counts_high[el]: 1, counts_low[el]: -1}, loss.get(el, 0), loss.get(el, 0))
-
-    # enumerate precursors: exclude earlier solutions by at least one different element count of the precursor
-    solutions: list[Counts] = []
-    for _ in range(n_solutions):
-        result = model.solve(time_limit)
-        if result.x is None or result.status not in (0, 1):
-            logger.info(f'joint search stopped after {len(solutions)} solutions: {result.message}')
-            break
-        solution = {el: int(round(result.x[precursor_count[el]])) for el in all_elements}
-        solutions.append({el: count for el, count in solution.items() if count})
-        is_higher_vars, is_lower_vars = [], []
-        for el in all_elements:
-            low, high = precursor_count_bounds[el]
-            found_count = solution[el]
-            is_higher, is_lower = model.add_variable(0, 1), model.add_variable(0, 1)
-            # is_higher = 1 -> count >= found + 1, is_lower = 1 -> count <= found - 1
-            model.add_row({precursor_count[el]: 1, is_higher: -(found_count + 1 - low)}, lower=low)
-            model.add_row({precursor_count[el]: 1, is_lower: high - found_count + 1}, upper=high)
-            is_higher_vars.append(is_higher)
-            is_lower_vars.append(is_lower)
-        model.add_row({variable: 1 for variable in is_higher_vars + is_lower_vars}, lower=1)
+        is_explained_of_peaks[key], fragment_count_of_peaks[key] = _add_joint_peak(
+            model, precursor, peak_mz, intensity / total_intensity, constraints, fragment_error_weight,
+            pinned.get(key))
+    _add_joint_differences(model, precursor.elements, differences, is_explained_of_peaks, fragment_count_of_peaks)
+    solutions = _enumerate_joint_precursors(model, precursor, n_solutions, time_limit)
     candidates = [score_candidate(composition, mz, adduct, constraints, ms1, peaks, pinned, differences, weights)
                   for composition in solutions]
-    return sorted(candidates, key=lambda candidate: (-np.nan_to_num(candidate.score, nan=-1.),
-                                                     abs(candidate.error_ppm)))
+    return sorted(candidates, key=_candidate_order)

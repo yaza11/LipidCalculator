@@ -5,35 +5,22 @@ used to build a molecule, but are not meant for communication (see names.standar
 """
 import re
 
-from LipidCalculator.structures.isoprenoid.archlips_cores import UNSATURATION, is_archlips_core
+from LipidCalculator.nomenclature.modification_prefix import format_prefix, parse_prefix
+from LipidCalculator.structures.chains import CHAIN_LIST_PATTERN
+from LipidCalculator.structures.isoprenoid.archlips_cores import is_archlips_core
 from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec
 from LipidCalculator.structures.pieces import (
     ABBREVIATIONS, ABBREVIATION_TO_GROUP, CORE_GROUPS
 )
 from LipidCalculator.structures.lipid import Lipid, NotSupported
 
-# index: number of double bonds, e.g. 2 --> 'Di'
-# SIMPLIFY: the modification prefix [<n>-uns-][Homo-<n>Me-][<n>OH-] is written and parsed in four places (here,
-#   archlips._count / _modification_prefix, explorer/trees._prefix_key; the words twice: UNSATURATION_PREFIXES and
-#   archlips.UNSATURATION_PREFIX); one module with format_prefix / parse_prefix. The chain pattern _CHAINS is one of
-#   four copies (lipidmaps.CHAIN / GLYCERO_CHAIN, piece_list._CHAIN), they belong next to Chain in structures/chains.py
-UNSATURATION_PREFIXES: list[str] = [''] + sorted(UNSATURATION, key=UNSATURATION.get)
-_CHAINS = re.compile(r'\d+:\d+(?:;[^/ ]+)*(?:/\d+:\d+(?:;[^/ ]+)*)*')
-
 
 def ipl_name(head: str | None, core: str, chains: list[str], head2: str | None = None,
              core_chains: str | None = None, core_double_bonds: int = 0, core_hydroxy: int = 0,
              core_methyls: int = 0) -> str:
     """e.g. PE-AR(20:0_20:1), 2G-(PG-)Di-uns-Homo-Me-OH-GDGT0 or PC-DAG 34:1"""
-    name = core if not core_chains else f'{core}({core_chains})'
-    if core_hydroxy:
-        name = f'{core_hydroxy if core_hydroxy > 1 else ""}OH-{name}'
-    if core_methyls:
-        name = f'Homo-{core_methyls if core_methyls > 1 else ""}Me-{name}'
-    if core_double_bonds:
-        prefix = UNSATURATION_PREFIXES[core_double_bonds] if core_double_bonds < len(UNSATURATION_PREFIXES) \
-            else str(core_double_bonds)
-        name = f'{prefix}-uns-{name}'
+    name = format_prefix(core_double_bonds, core_methyls, core_hydroxy) + (
+        core if not core_chains else f'{core}({core_chains})')
     if head2:
         name = f'({head2}-){name}'
     if head:
@@ -54,33 +41,28 @@ def _is_core(core: str) -> bool:
     return ABBREVIATION_TO_GROUP.get(core) in CORE_GROUPS or is_isoprenoid_spec(core) or is_archlips_core(core)
 
 
+def _core_with_chains(core: str) -> re.Match | None:
+    """Match of a core with its isoprenoid chains in parentheses, e.g. 'AR(20:0_25:0)'"""
+    m = re.fullmatch(r'(.+?)\((.+)\)', core)
+    return m if m and _is_core(m[1]) else None
+
+
 def _parse_core(core: str) -> dict:
-    """Keyword arguments of Lipid, e.g. 'Di-uns-GDGT0' --> dict(core='GDGT0', core_double_bonds=2),
-    'AR(20:0_25:0)' --> dict(core='AR', core_chains='20:0_25:0')"""
-    out = {}
-    while True:
-        if _is_core(core):
-            return out | dict(core=core)
-        if (m := re.fullmatch(r'(.+?)\((.+)\)', core)) and _is_core(m[1]):
-            return out | dict(core=m[1], core_chains=m[2])
-        # modifications in the order [<n>-uns-][Homo-<n>Me-][<n>OH-]
-        if (m := re.match(r'(\w+)-uns-', core)) and 'core_double_bonds' not in out:
-            if m[1] not in UNSATURATION_PREFIXES[1:] and not m[1].isdigit():
-                raise NotSupported(f'unknown unsaturation {m[1]}')
-            out['core_double_bonds'] = int(m[1]) if m[1].isdigit() else UNSATURATION_PREFIXES.index(m[1])
-        elif (m := re.match(r'Homo-(\d?)Me-', core)) and 'core_methyls' not in out:
-            out['core_methyls'] = int(m[1] or 1)
-        elif (m := re.match(r'(\d?)OH-', core)) and 'core_hydroxy' not in out:
-            out['core_hydroxy'] = int(m[1] or 1)
-        else:
-            raise NotSupported(f'{core} is not a core')
-        core = core[m.end():]
+    """Keyword arguments of Lipid, e.g. 'Di-uns-GDGT0' --> dict(core='GDGT0', core_double_bonds=2, ...),
+    'AR(20:0_25:0)' --> dict(core='AR', core_chains='20:0_25:0', ...)"""
+    # a core may start like a prefix (the ArchLips core OH-GDGT-1), so prefixes are read only up to a core
+    modifications, core = parse_prefix(core, stop=lambda rest: _is_core(rest) or _core_with_chains(rest) is not None)
+    if _is_core(core):
+        return modifications | dict(core=core)
+    if m := _core_with_chains(core):
+        return modifications | dict(core=m[1], core_chains=m[2])
+    raise NotSupported(f'{core} is not a core')
 
 
 def parse(name: str) -> Lipid:
     name = name.strip()
     chains: tuple[str, ...] = ()
-    if (m := re.fullmatch(r'(.+) (' + _CHAINS.pattern + ')', name)) and not _is_core(name):
+    if (m := re.fullmatch(r'(.+) (' + CHAIN_LIST_PATTERN + ')', name)) and not _is_core(name):
         name, chains = m[1], tuple(f'C{c}' for c in m[2].split('/'))
     # head groups contain hyphens, so try all splits: <head>-(<head2>-)<core> or <head>-<core> or <core>
     candidates = [(None, None, name)]

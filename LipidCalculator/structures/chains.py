@@ -33,6 +33,15 @@ _POSITIONED_HYDROXY = re.compile(r'\((\d+)OH\)')
 _UNSPECIFIED_HYDROXY = re.compile(r'(\d*)O')
 # LIPID MAPS (O2) or MS-DIAL (2O)
 _UNSPECIFIED_HYDROXY_LIPIDMAPS = re.compile(r'(\d*)O(\d*)')
+# patterns of chains inside names (Chain.parse / Chain.from_lipidmaps read the matched chains):
+# a chain without C with hydroxyl groups with position (;(2OH)) or without in building block / MS-DIAL notation (;O,
+# ;2O), but not the LIPID MAPS ;O2 (sphingolipid and skeleton classes of lipidmaps.py, piece_list.py with 'C?')
+CHAIN_PATTERN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O))*'
+# the same, also with LIPID MAPS hydroxyl groups without position (;O2), the chains of glycerolipids in lipidmaps.py
+LIPIDMAPS_CHAIN_PATTERN: str = r'\d+:\d+(?:;(?:\(\d+OH\)|\d*O\d*))*'
+# chains separated by '/' with any modification (everything up to the next '/' or space, checked when building), the
+# chains after the space of LipidCalculator names (PC-DAG 16:0/18:1)
+CHAIN_LIST_PATTERN: str = r'\d+:\d+(?:;[^/ ]+)*(?:/\d+:\d+(?:;[^/ ]+)*)*'
 
 
 def is_chain(name: str) -> bool:

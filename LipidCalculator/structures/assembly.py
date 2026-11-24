@@ -532,23 +532,24 @@ class AssemblyRules:
         return Lipid(a.heads, core, chains, core_chains=core_chains, core_double_bonds=db, core_hydroxy=oh,
                      core_methyls=me)
 
-    # SIMPLIFY: walk, count and AttestedRules.paths repeat the same recursion; one _complete_assemblies(a) generator
-    def walk(self, a: Assembly = Assembly()) -> Iterator[tuple[str, 'Lipid']]:
-        """(category, lipid) of all complete assemblies below a"""
+    def _complete_assemblies(self, a: Assembly = Assembly()) -> Iterator[Assembly]:
+        """All complete and allowed assemblies below a"""
         options = self.options(a)
         if options is None:
             if self.allowed(a):
-                yield self.category(a.core), self.lipid(a)
+                yield a
             return
         for value in options:
-            yield from self.walk(self.add(a, options, value))
+            yield from self._complete_assemblies(self.add(a, options, value))
+
+    def walk(self, a: Assembly = Assembly()) -> Iterator[tuple[str, 'Lipid']]:
+        """(category, lipid) of all complete assemblies below a"""
+        for complete in self._complete_assemblies(a):
+            yield self.category(complete.core), self.lipid(complete)
 
     def count(self, a: Assembly = Assembly()) -> int:
         """Number of lipids below a (as walk, without building them)"""
-        options = self.options(a)
-        if options is None:
-            return int(self.allowed(a))
-        return sum(self.count(self.add(a, options, v)) for v in options)
+        return sum(1 for _ in self._complete_assemblies(a))
 
     # --- membership ---------------------------------------------------------------------------------------------------
     def steps(self, lipid) -> list[tuple[str, list]]:
@@ -557,10 +558,8 @@ class AssemblyRules:
         mods = (lipid.core_double_bonds, lipid.core_hydroxy, lipid.core_methyls)
         heads = [*lipid.heads, END]
         core = lipid.core
-        from LipidCalculator.structures.isoprenoid.resolve import isoprenoid_spec
-        spec = isoprenoid_spec(core)
-        if spec is not None:
-            core_type, blocks, _ = parse_isoprenoid_spec(spec)
+        if (iso := isoprenoid_core(core)) is not None:
+            spec, core_type, blocks = iso
             if core_type not in core_infos():
                 return []
             info = core_infos()[core_type]
@@ -598,15 +597,29 @@ class AssemblyRules:
         return all(v is END or v == (0, 0, 0) for v in values)
 
 
-# SIMPLIFY: sum composition / sphingoid split also in attestation._sum_value and atlas._species_fallback, see there
+def isoprenoid_core(core: str) -> tuple[str, str, list] | None:
+    """(spec, core type, chain blocks) of a core built from isoprene units (spec, preset or ArchLips core), None for
+    other cores"""
+    from LipidCalculator.structures.isoprenoid.resolve import isoprenoid_spec
+    spec = isoprenoid_spec(core)
+    if spec is None:
+        return None
+    core_type, blocks, _ = parse_isoprenoid_spec(spec)
+    return spec, core_type, blocks
+
+
+def sphingoid_sites(sites: tuple[ChainSite, ...]) -> bool:
+    """Ceramide without chains in head groups: its sum composition is given as sphingoid base and N-acyl chain"""
+    return len(sites) == 2 and any(s.kind == 'sphingoid base' for s in sites)
+
+
 @lru_cache(maxsize=None)
 def _fatty_sums(core: str, sites: tuple[ChainSite, ...], rule: ChainRule) -> tuple[tuple[str, ...], ...]:
     """Sum compositions of all chain sites (each chain within the rule), at least the double bonds of the pieces; the
     chains of ceramides are given as sphingoid base and N-acyl chain like LIPID MAPS names (e.g. Cer 18:1;O2/16:0)"""
-    from LipidCalculator.structures.core_variants import sphingoid_species
+    from LipidCalculator.structures.core_variants import sum_composition
     n = len(sites)
-    # ceramides without chains in head groups: sphingoid base and N-acyl chain
-    species = n == 2 and any(s.kind == 'sphingoid base' for s in sites)
+    sphingoid = sphingoid_sites(sites)
     out = []
     for carbons in range(n * rule.carbons[0], n * rule.carbons[1] + 1):
         high = max_double_bonds(carbons, n)
@@ -614,9 +627,6 @@ def _fatty_sums(core: str, sites: tuple[ChainSite, ...], rule: ChainRule) -> tup
             high = min(n * rule.max_double_bonds, high)
         for double_bonds in range(sum(s.implicit[1] for s in sites), high + 1):
             for hydroxy in rule.hydroxy:
-                if not species:
-                    out.append((str(Chain(carbons, double_bonds, hydroxy=hydroxy)),))
-                elif split := sphingoid_species(core, carbons, double_bonds):
-                    (c_sph, db_sph), (c_acyl, db_acyl) = split
-                    out.append((str(Chain(c_sph, db_sph)), str(Chain(c_acyl, db_acyl, hydroxy=hydroxy))))
+                if value := sum_composition(core, sphingoid, carbons, double_bonds, hydroxy):
+                    out.append(value)
     return tuple(out)

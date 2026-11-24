@@ -18,8 +18,8 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from rdkit import RDLogger
 
+from LipidCalculator.logging_utils import quiet
 from LipidCalculator.chemistry.adduct import Adduct
 from LipidCalculator.chemistry.composition import Composition, hill_formula
 from LipidCalculator.structures.isoprenoid.archlips_cores import TETRAETHER_FAMILIES
@@ -280,55 +280,40 @@ def _cluster_series(measured: pd.DataFrame) -> list[tuple[pd.Series, object, str
     return series
 
 
-# SIMPLIFY: about 100 lines with a nested helper; split it per panel
-def plot_overview(classes: pd.DataFrame, archlips: pd.DataFrame, path: str,
-                  measured: pd.DataFrame | None = None, bitumen: pd.DataFrame | None = None,
-                  tgs: pd.DataFrame | None = None, base: str = 'CH2', polar: bool = False) -> None:
-    """KMD (nominal) over Kendrick mass of the neutral lipids colored by lipid family (cores without head groups as
-    open circles) and, if measured features are given (read_measured_features), a second panel with the measured
-    features in front of the generated lipids (grey). The region of bitumen compounds (bitumen_formulas) is outlined
-    and the triacylglycerol series (tg_series) is shown in all panels."""
-    import matplotlib.pyplot as plt
+def _plot_coordinates(df: pd.DataFrame | None, base: str, polar: bool) -> pd.DataFrame | None:
+    """Rebased to the base unit, with the plotting coordinates _x, _y (see _plot_xy)"""
+    if df is None:
+        return None
+    df = rebase(df, base)
+    x, y = _plot_xy(df.KM, df['KMD (nominal)'], polar)
+    return df.assign(_x=x, _y=y)
+
+
+def _region_styles(tgs: pd.DataFrame | None, bitumen: pd.DataFrame | None) -> tuple[list[tuple], list]:
+    """(mask, line style, line width, label) of the TG series (not oxidized, oxidized) and the legend handles of the
+    TG series and the bitumen region"""
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
 
-    data = pd.concat([
-        classes.assign(family=[core_family(c, g) for c, g in zip(classes.core, classes.group)]),
-        archlips.assign(family='tetraethers'),
-    ], ignore_index=True)
-    def coordinates(df: pd.DataFrame | None) -> pd.DataFrame | None:
-        """rebased to the base unit, with the plotting coordinates _x, _y (see _plot_xy)"""
-        if df is None:
-            return None
-        df = rebase(df, base)
-        x, y = _plot_xy(df.KM, df['KMD (nominal)'], polar)
-        return df.assign(_x=x, _y=y)
-
-    data, measured, bitumen, tgs = (coordinates(df) for df in (data, measured, bitumen, tgs))
-    colors = dict(zip(PLOT_GROUPS, FAMILY_COLORS))
-    n_panels = 1 if measured is None else 2
-    fig, axs = plt.subplots(1, n_panels, figsize=(7.5 * n_panels, 7.5 if polar else 7), sharex=True, sharey=True,
-                            layout='constrained', squeeze=False,
-                            subplot_kw={'projection': 'polar'} if polar else None)
-
-    # TG series and bitumen region: own legend entries in the panel of the generated classes, in the panel of the
-    # measured features they are part of the (grey) generated classes behind the features
-    shared_handles = []
-    tg_style = []  # mask, line style, line width, label
+    handles = []
+    tg_style = []
     if tgs is not None:
         oxidized = tgs.hydroxy > 0
         (c0, c1), n_oh = TG_LIMITS['carbons'], TG_LIMITS['hydroxy'][1]
         tg_style = [(~oxidized, '-', 1.4, f'TG {c0}–{c1}:n'),
                     (oxidized, '--', 1.1, f'TG {c0}–{c1}:n;O–;O{n_oh}')]
-        shared_handles += [Line2D([], [], color=INK, ls=ls, lw=lw, label=f'{label} ({mask.sum()})')
-                           for mask, ls, lw, label in tg_style]
+        handles += [Line2D([], [], color=INK, ls=ls, lw=lw, label=f'{label} ({mask.sum()})')
+                    for mask, ls, lw, label in tg_style]
     if bitumen is not None:
         dbe = BITUMEN_LIMITS['dbe_per_c']
-        shared_handles.append(Patch(facecolor=REGION_FILL, edgecolor=MUTED, ls=':',
-                                    label=f'bitumen formula space (CHNOS, DBE ≤ {dbe}·C)'))
+        handles.append(Patch(facecolor=REGION_FILL, edgecolor=MUTED, ls=':',
+                             label=f'bitumen formula space (CHNOS, DBE ≤ {dbe}·C)'))
+    return tg_style, handles
 
-    # generated lipid classes, largest families first so that the small ones stay visible
-    ax = axs[0, 0]
+
+def _plot_classes(ax, data: pd.DataFrame, region_handles: list, base: str, polar: bool) -> None:
+    """Panel of the generated lipid classes, largest families first so that the small ones stay visible"""
+    colors = dict(zip(PLOT_GROUPS, FAMILY_COLORS))
     for family in sorted(PLOT_GROUPS, key=lambda f: -(data.family == f).sum()):
         sel = data[data.family == family]
         with_head = sel['head'] != ''
@@ -338,43 +323,72 @@ def plot_overview(classes: pd.DataFrame, archlips: pd.DataFrame, path: str,
                    edgecolors=colors[family], lw=1.2, zorder=3)
     handles = [_marker(colors[f], f'{f} ({(data.family == f).sum()})') for f in PLOT_GROUPS]
     handles.append(_marker(MUTED, 'core without head group', ms=7, face='white'))
-    _legend_below(ax, handles + shared_handles, ncols=2)
+    _legend_below(ax, handles + region_handles, ncols=2)
     _style_axes(ax, 'generated lipid classes', base, polar)
 
-    # measured features in front of the generated classes
-    if measured is not None:
-        ax = axs[0, 1]
-        ax.scatter(data._x, data._y, s=4, c=BACKGROUND, lw=0, rasterized=True)
-        if 'cluster' in measured.columns:
-            series = _cluster_series(measured)
-            title = 'measured features by co-occurrence cluster'
-        else:
-            assumed = measured.adduct_source == 'assumed'
-            series = [(~assumed, FAMILY_COLORS[0], 'adduct or formula known'),
-                      (assumed, FAMILY_COLORS[1], '[M+H]+ assumed')]
-            title = 'measured features'
-        for mask, color, label in series:
-            ax.scatter(measured._x[mask], measured._y[mask], s=8, color=color, lw=0, alpha=.75,
-                       zorder=2, rasterized=True)
-        handles = [_marker(color, f'{label} ({mask.sum()})') for mask, color, label in series]
-        if 'TG (SIRIUS formula)' in measured:
-            is_tg = measured['TG (SIRIUS formula)'] != ''
-            ax.scatter(measured._x[is_tg], measured._y[is_tg], s=24, facecolors='none',
-                       edgecolors=INK, lw=.7, zorder=6)
-            handles.append(_marker(INK, f'SIRIUS formula is a TG ({is_tg.sum()})', ms=6, face='none'))
-        if 'name' in measured:
-            named = measured['name'].notna() & (measured['name'] != '')
-            ax.scatter(measured._x[named], measured._y[named], s=24, marker='s', facecolors='none',
-                       edgecolors=INK, lw=.7, zorder=6)
-            handles.append(Line2D([], [], ls='', marker='s', ms=5, mfc='none', mec=INK,
-                                  label=f'annotated ({named.sum()})'))
-        included = [name for name, df in (('TGs', tgs), ('bitumen', bitumen)) if df is not None]
-        handles.append(_marker(BACKGROUND, 'generated lipid classes' +
-                               (f' (incl. {" and ".join(included)}, see left)' if included else '')))
-        _legend_below(ax, handles, ncols=2 if len(handles) > 4 else 1)
-        _style_axes(ax, title, base, polar)
-        ax.yaxis.label.set_visible(False)
 
+def _plot_measured(ax, data: pd.DataFrame, measured: pd.DataFrame, included: list[str], base: str,
+                   polar: bool) -> None:
+    """Panel of the measured features in front of the generated classes (grey, included: names of the regions that
+    are part of them, e.g. TGs)"""
+    from matplotlib.lines import Line2D
+
+    ax.scatter(data._x, data._y, s=4, c=BACKGROUND, lw=0, rasterized=True)
+    if 'cluster' in measured.columns:
+        series = _cluster_series(measured)
+        title = 'measured features by co-occurrence cluster'
+    else:
+        assumed = measured.adduct_source == 'assumed'
+        series = [(~assumed, FAMILY_COLORS[0], 'adduct or formula known'),
+                  (assumed, FAMILY_COLORS[1], '[M+H]+ assumed')]
+        title = 'measured features'
+    for mask, color, label in series:
+        ax.scatter(measured._x[mask], measured._y[mask], s=8, color=color, lw=0, alpha=.75,
+                   zorder=2, rasterized=True)
+    handles = [_marker(color, f'{label} ({mask.sum()})') for mask, color, label in series]
+    if 'TG (SIRIUS formula)' in measured:
+        is_tg = measured['TG (SIRIUS formula)'] != ''
+        ax.scatter(measured._x[is_tg], measured._y[is_tg], s=24, facecolors='none',
+                   edgecolors=INK, lw=.7, zorder=6)
+        handles.append(_marker(INK, f'SIRIUS formula is a TG ({is_tg.sum()})', ms=6, face='none'))
+    if 'name' in measured:
+        named = measured['name'].notna() & (measured['name'] != '')
+        ax.scatter(measured._x[named], measured._y[named], s=24, marker='s', facecolors='none',
+                   edgecolors=INK, lw=.7, zorder=6)
+        handles.append(Line2D([], [], ls='', marker='s', ms=5, mfc='none', mec=INK,
+                              label=f'annotated ({named.sum()})'))
+    handles.append(_marker(BACKGROUND, 'generated lipid classes' +
+                           (f' (incl. {" and ".join(included)}, see left)' if included else '')))
+    _legend_below(ax, handles, ncols=2 if len(handles) > 4 else 1)
+    _style_axes(ax, title, base, polar)
+    ax.yaxis.label.set_visible(False)
+
+
+def plot_overview(classes: pd.DataFrame, archlips: pd.DataFrame, path: str,
+                  measured: pd.DataFrame | None = None, bitumen: pd.DataFrame | None = None,
+                  tgs: pd.DataFrame | None = None, base: str = 'CH2', polar: bool = False) -> None:
+    """KMD (nominal) over Kendrick mass of the neutral lipids colored by lipid family (cores without head groups as
+    open circles) and, if measured features are given (read_measured_features), a second panel with the measured
+    features in front of the generated lipids (grey). The region of bitumen compounds (bitumen_formulas) is outlined
+    and the triacylglycerol series (tg_series) is shown in all panels."""
+    import matplotlib.pyplot as plt
+
+    data = pd.concat([
+        classes.assign(family=[core_family(c, g) for c, g in zip(classes.core, classes.group)]),
+        archlips.assign(family='tetraethers'),
+    ], ignore_index=True)
+    data, measured, bitumen, tgs = (_plot_coordinates(df, base, polar) for df in (data, measured, bitumen, tgs))
+    n_panels = 1 if measured is None else 2
+    fig, axs = plt.subplots(1, n_panels, figsize=(7.5 * n_panels, 7.5 if polar else 7), sharex=True, sharey=True,
+                            layout='constrained', squeeze=False,
+                            subplot_kw={'projection': 'polar'} if polar else None)
+    # TG series and bitumen region: own legend entries in the panel of the generated classes, in the panel of the
+    # measured features they are part of the (grey) generated classes behind the features
+    tg_style, region_handles = _region_styles(tgs, bitumen)
+    _plot_classes(axs[0, 0], data, region_handles, base, polar)
+    if measured is not None:
+        included = [name for name, df in (('TGs', tgs), ('bitumen', bitumen)) if df is not None]
+        _plot_measured(axs[0, 1], data, measured, included, base, polar)
     for ax, outline in zip(axs.flat, (INK, BACKGROUND_LINE)):
         if bitumen is not None:
             _draw_region(ax, bitumen, MUTED, polar, fill=REGION_FILL, linestyle=':', linewidth=1)
@@ -392,8 +406,7 @@ def write_kmd_overview(out_dir: str, measured: str | pd.DataFrame | None = None,
     (add_kendrick_columns)
     clusters: cluster table (read_clusters, or its csv path) to color the measured features by cluster
     base: base unit of the Kendrick masses in the plot (the tables are CH2 based), polar: polar plot"""
-    RDLogger.DisableLog('rdApp.*')
-    logging.disable(logging.WARNING)
+    quiet(python_warnings=False)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         classes, failures = class_kmds()

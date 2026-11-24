@@ -8,6 +8,7 @@ from multiprocessing import Pool
 import numpy as np
 
 from LipidCalculator import Composition
+from LipidCalculator.chemistry.valences import EL_TO_DBE
 
 
 def get_vec() -> list[int]:
@@ -73,7 +74,7 @@ N_ELEMENTS: int = len(ELEMENTS)
 MASSES: list[float] = [Composition(el).mass for el in ELEMENTS]
 ELEMENT_TO_INDEX: dict[str, int] = dict(zip(ELEMENTS, range(N_ELEMENTS)))
 # contribution of each atom to the DBE
-DBE: list[float] = [dict(C=1., H=-1 / 2, O=0., N=1 / 2, P=1 / 2, S=0.)[el] for el in ELEMENTS]
+DBE: list[float] = [float(EL_TO_DBE[el]) for el in ELEMENTS]
 
 IDX_C: int = ELEMENT_TO_INDEX['C']
 IDX_H: int = ELEMENT_TO_INDEX['H']

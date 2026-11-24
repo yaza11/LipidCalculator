@@ -9,6 +9,7 @@ Entry points:
 """
 from LipidCalculator.chemistry.adduct import Adduct, ion_table
 from LipidCalculator.chemistry.composition import Composition, parse_expression
+from LipidCalculator.chemistry.composition import Composition as CompoundDict
 
 
 def __getattr__(name: str):

@@ -1,5 +1,7 @@
 """Isoprenoid cores by name: the spec of a core (a spec itself, a preset of pieces.json or an ArchLips core), its
 SMILES with other isoprenoid chains and modifications of the whole core, and how many modifications fit."""
+from functools import lru_cache
+
 from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_core_specs
 from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES, add_core_modifications, format_isoprenoid_chains, \
     format_isoprenoid_spec, is_isoprenoid_spec, isoprenoid_spec_smiles, parse_isoprenoid_chains, parse_isoprenoid_spec
@@ -41,6 +43,7 @@ def isoprenoid_core_smiles(core: str, core_chains: str | None = None, double_bon
                                                          methyls=methyls))
 
 
+@lru_cache(maxsize=None)
 def default_isoprenoid_chains(core: str) -> str:
     """Isoprenoid chains of a core that core_chains replaces (notation of ArchLips, in isoprene units for quinones),
     e.g. '20:0_20:0' for AR, '3:0' for MK, empty for cores without them (tetraethers are modified by core_double_bonds,
@@ -56,6 +59,7 @@ def default_isoprenoid_chains(core: str) -> str:
     return format_isoprenoid_chains(chains)
 
 
+@lru_cache(maxsize=None)
 def max_core_modifications(core: str, kind: str) -> int:
     """How many modifications of the whole core of a kind ('double_bonds', 'hydroxy', 'methyls') fit into the core
     (see isoprenoid.cores.add_core_modifications), 0 for cores not built from isoprene units"""
@@ -69,3 +73,9 @@ def max_core_modifications(core: str, kind: str) -> int:
         except ValueError:
             return n
         n += 1
+
+
+def takes_core_double_bonds(core: str) -> bool:
+    """Whether the core has biphytanyl chains (tetraethers) that can be unsaturated (the chains of archaeols and
+    quinones get their double bonds with core_chains)"""
+    return not default_isoprenoid_chains(core) and max_core_modifications(core, 'double_bonds') > 0

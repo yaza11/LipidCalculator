@@ -12,11 +12,18 @@ Lipids are matched
 - by sum composition: the LIPID MAPS name of the lipid and the ABBREVIATION of the record are the same species
   (compared with Goslin, see nomenclature/conventions/goslin.py), match type 'sum composition', e.g. PC 34:1 is matched with
   PC 16:0/18:1(9Z), PC 18:1(11Z)/16:0, ...
+Lipids without match are classified like the matched lipids of the same lipid class or head groups (infer_classes),
+tetraethers by their head groups (tetraether_class).
 """
 import re
 from collections import Counter, defaultdict
+from functools import lru_cache
 
+from rdkit import Chem
+
+from LipidCalculator.structures.pieces import HEAD_GROUPS, pieces_in_groups
 from LipidCalculator.nomenclature.conventions.goslin import shorthand_key
+from LipidCalculator.nomenclature.vocabulary import CORES_BY_BACKBONE
 
 # SDF field -> column
 FIELDS: dict[str, str] = {
@@ -97,3 +104,87 @@ class LMSD:
         """Most frequent classification (category, main class, sub class) of the records"""
         counts = Counter(tuple(self.entries[i].get(level) for level in CLASS_LEVELS) for i in lm_ids)
         return counts.most_common(1)[0][0] if counts else (None,) * len(CLASS_LEVELS)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# classification of compounds without match
+# ---------------------------------------------------------------------------------------------------------------------
+def _backbone(core: str, category: str) -> str:
+    """Backbone of the core for the inference of LIPID MAPS classes: glycerol (DAG, DEG, AEG), sphingoid base (CER,
+    DHCER, PCER), see vocabulary.CORES_BY_BACKBONE, tetraethers, otherwise the core itself"""
+    # return backbone type if core is one of the entries of that backbone or None
+    if backbone := next(
+            (b for b, cores in CORES_BY_BACKBONE.items() if core in cores), None
+    ):
+        return backbone
+    return 'tetraethers' if category == 'tetraethers' else core
+
+
+# LIPID MAPS classes of tetraethers (category, main class, sub class) as in LMSD
+TETRAETHER_CLASSES: dict[str, tuple[str, str, str | None]] = {
+    'bare': ('Glycerolipids [GL]', 'Diradylglycerols [GL02]', 'Di-glycerol tetraethers [GL0205]'),
+    'glycan': ('Glycerolipids [GL]', 'Diradylglycerols [GL02]', 'Di-glycerol tetraether glycans [GL0206]'),
+    'phospho': ('Glycerophospholipids [GP]', 'Di-glycerol tetraether phospholipids (caldarchaeols) [GP18]', None),
+    'nonitol phospho': ('Glycerophospholipids [GP]', 'Glycerol-nonitol tetraether phospholipids [GP19]', None),
+}
+
+
+@lru_cache(maxsize=None)
+def _head_type(head: str) -> str | None:
+    """'phospho' (contains P), 'calditol', 'glycan' (sugar: ring with an O) or None"""
+    smiles = pieces_in_groups(HEAD_GROUPS)[head]
+    mol = Chem.MolFromSmiles(smiles)
+    if any(a.GetSymbol() == 'P' for a in mol.GetAtoms()):
+        return 'phospho'
+    if 'Calditol' in head:
+        return 'calditol'
+    rings = mol.GetRingInfo().AtomRings()
+    if any(any(mol.GetAtomWithIdx(i).GetSymbol() == 'O' for i in ring) for ring in rings):
+        return 'glycan'
+    return None
+
+
+def tetraether_class(heads: str | None) -> tuple[str, str, str | None] | None:
+    """LIPID MAPS class of a tetraether by its head groups (space separated), like the records of LMSD: without head
+    group GL0205, a phosphate GP18 (GP19 with calditol, the nonitol of GDNTs), otherwise a sugar or calditol GL0206,
+    None if the head groups are neither (e.g. MeO, Ac, amines)"""
+    if not heads:
+        return TETRAETHER_CLASSES['bare']
+    types = {_head_type(h) for h in heads.split()}
+    if 'phospho' in types:
+        return TETRAETHER_CLASSES['nonitol phospho' if 'calditol' in types else 'phospho']
+    if types & {'glycan', 'calditol'}:
+        return TETRAETHER_CLASSES['glycan']
+    return None
+
+
+def infer_classes(annotations: dict[int, dict], compounds: dict[int, tuple[str, str | None, str, str]]) -> None:
+    """Classification of the compounds without LMSD match (lm_class_source None) in the LIPID MAPS columns of the
+    compounds (id -> lm_category, lm_main_class, lm_sub_class, lm_class_source, ..., changed in place), by their
+    lipid class, head groups (space separated or None), core and category (id -> tuple)"""
+    # the most frequent classification of the matched compounds of the same lipid class, otherwise of the same head
+    # groups on the same backbone (glycerol, sphingoid base, tetraether, ...), there without the sub class, which
+    # depends on the core (diacyl/alkyl, dihydro, ...), except for tetraethers; not by the core alone, the head group
+    # decides the class (e.g. 2Gly-Archaeol is not a glycerophosphocholine)
+    keys = {cid: (lipid_class, (heads, _backbone(core, category)))
+            for cid, (lipid_class, heads, core, category) in compounds.items()}
+    for level, label in enumerate(('inferred (lipid class)', 'inferred (head groups)')):
+        counts: dict[str, Counter] = defaultdict(Counter)
+        for cid, u in annotations.items():
+            if u['lm_class_source'] in ('inchikey', 'sum composition'):
+                counts[keys[cid][level]][(u['lm_category'], u['lm_main_class'], u['lm_sub_class'])] += 1
+        for cid, u in annotations.items():
+            key = keys[cid][level]
+            if u['lm_class_source'] is None and counts.get(key):
+                category, main_class, sub_class = counts[key].most_common(1)[0][0]
+                if level == 1 and key[1] != 'tetraethers':
+                    sub_class = None
+                u.update(lm_category=category, lm_main_class=main_class, lm_sub_class=sub_class,
+                         lm_class_source=label)
+    # tetraethers that are still unclassified (LMSD has only a few): by the head groups, like LMSD classifies them
+    for cid, u in annotations.items():
+        heads, backbone = keys[cid][1]
+        if u['lm_class_source'] is None and backbone == 'tetraethers' \
+                and (classification := tetraether_class(heads)) is not None:
+            u.update(zip(('lm_category', 'lm_main_class', 'lm_sub_class'), classification),
+                     lm_class_source='rule (head groups)')

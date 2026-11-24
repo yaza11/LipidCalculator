@@ -12,7 +12,7 @@ pieces.json (see kendrick_overview.py for the plots and tables).
 - permanently charged lipids (e.g. acylcarnitines) are given as the ion, without adducts
 """
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import numpy as np
 import pandas as pd
@@ -79,17 +79,34 @@ def kmd_shift(change: str) -> float:
     return nominal_mass(change) - kendrick_mass(Composition(change).mass)
 
 
-# SIMPLIFY: the same formula properties are computed in databases/atlas.compound_row, see there
+def aromaticity_index(c: Counter, modified: bool = False) -> float:
+    """AI (or AI_mod with half of the O) of Koch & Dittmar (2006), 0 if not defined"""
+    o = c['O'] / 2 if modified else c['O']
+    numerator = 1 + c['C'] - o - c['S'] - c['H'] / 2
+    denominator = c['C'] - o - c['S'] - c['N'] - c['P']
+    return round(numerator / denominator, 4) if numerator > 0 and denominator > 0 else 0.
+
+
+def formula_properties(composition, mass: float) -> dict:
+    """DBE (Composition.DBE), AI, AI_mod, nominal mass, KM, KMD and KMD (nominal) (not rounded) of anything
+    Composition.from_any accepts, the Kendrick mass of the given mass (e.g. the m/z of an ion)"""
+    composition = Composition.from_any(composition)
+    atoms = Counter(composition.atoms)
+    km = kendrick_mass(mass)
+    nominal = nominal_mass(composition)
+    return {'DBE': composition.DBE, 'AI': aromaticity_index(atoms), 'AI_mod': aromaticity_index(atoms, modified=True),
+            'nominal mass': nominal, 'KM': km, 'KMD': kendrick_mass_defect(km), 'KMD (nominal)': nominal - km}
+
+
 def kmd_row(composition: Composition, **meta) -> dict:
     """Formula, masses and KMDs of the neutral (or permanently charged) lipid and its adducts"""
     charge = composition.charge
     m = composition.mz if charge else composition.mass
-    km = kendrick_mass(m)
-    nominal = nominal_mass(composition)
-    row = dict(meta, charge=charge, formula=hill_formula(composition), DBE=composition.DBE, mass=round(m, 6),
-               KM=round(km, 6), KMD=round(kendrick_mass_defect(km), 5))
-    row['nominal mass'] = nominal
-    row['KMD (nominal)'] = round(nominal - km, 5)
+    props = formula_properties(composition, m)
+    row = dict(meta, charge=charge, formula=hill_formula(composition), DBE=props['DBE'], mass=round(m, 6),
+               KM=round(props['KM'], 6), KMD=round(props['KMD'], 5))
+    row['nominal mass'] = props['nominal mass']
+    row['KMD (nominal)'] = round(props['KMD (nominal)'], 5)
     for name, adduct in ADDUCTS.items():
         mz = None if charge else adduct.mz(composition)  # permanently charged: M is already the ion
         row[f'm/z {name}'] = None if mz is None else round(mz, 6)

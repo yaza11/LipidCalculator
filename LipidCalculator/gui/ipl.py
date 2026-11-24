@@ -2,7 +2,6 @@
 import re
 import warnings
 import tkinter as tk
-from functools import lru_cache
 from itertools import product
 from tkinter import ttk, filedialog, messagebox
 
@@ -13,27 +12,28 @@ from rdkit.Chem import Mol, rdMolDescriptors
 from rdkit.Chem.Descriptors import ExactMolWt
 
 from LipidCalculator import Adduct
-from LipidCalculator.structures.build import build_lipid, smiles_of
+from LipidCalculator.structures.build import build_lipid, n_head_sites, piece_mass, smiles_of
 from LipidCalculator.structures.isoprenoid.cores import (
     CORE_TYPES, DEFAULT_CARBONS, ISOPRENE_CARBONS, IsoprenoidChain, format_isoprenoid_spec, is_isoprenoid_spec
 )
 from LipidCalculator.structures.pieces import (
-    PIECES_TABLE, CHAINS_IN_PIECES, CORE_GROUPS, CHAINS_IN_ISOPRENE_UNITS, ABBREVIATIONS
+    PIECES_TABLE, CORE_GROUPS, CORE_CLASS_NAMES, CHAINS_IN_ISOPRENE_UNITS, ABBREVIATIONS, core_class, takes_chains
 )
 from LipidCalculator.drawing.depiction import DepictionOptions, draw as draw_lipid
 from LipidCalculator.chemistry.mol_utils import mol_from_str
 from LipidCalculator.structures.isoprenoid.archlips_cores import (
-    CORE_NAME, TETRAETHER_FAMILIES, archlips_cores, is_archlips_core
+    TETRAETHER_FAMILIES, is_archlips_core, tetraether_isomers, tetraether_of, tetraether_piece, tetraether_rings
 )
-from LipidCalculator.nomenclature import standard_name
 from LipidCalculator.structures.lipid import Lipid
-from LipidCalculator.nomenclature.conventions.archlips import TETRAETHER_PIECE
+from LipidCalculator.structures.chains import CHAIN_PATTERN
+from LipidCalculator.structures.series import ipl_series
 from LipidCalculator.nomenclature.conventions.lipidcalculator import ipl_name
 from LipidCalculator.gui.common import (
     PAD, ADDUCTS, ResultTable, SearchCombobox, SendTargets, add_labeled, hill_formula, run_in_thread, send_buttons,
     show_error
 )
-from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, max_core_modifications
+from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, max_core_modifications, \
+    takes_core_double_bonds
 from LipidCalculator.structures.placeholders import remove_placeholder_atoms
 
 NO_HEAD: str = '(none)'
@@ -50,7 +50,6 @@ def _piece_labels(groups: list[str]) -> list[str]:
 
 
 HEAD_LABELS: list[str] = [NO_HEAD] + _piece_labels(['head groups', 'functional groups'])
-CORE_PIECES: list[str] = PIECES_TABLE[PIECES_TABLE.group == 'core lipids'].abbreviation.tolist()
 
 
 def _core_labels(groups: list[str] = CORE_GROUPS) -> list[str]:
@@ -71,141 +70,26 @@ def abbreviation(label: str) -> str | None:
     return None if abbr == NO_HEAD else abbr
 
 
-# SIMPLIFY: takes_chains, n_attachments and piece_mass are piece properties (structures/pieces.py, placeholders.py);
-#   n_attachments duplicates placeholders.n_head_attachments
-def takes_chains(piece: str) -> bool:
-    """Whether chains can be attached to the core or head group"""
-    return any((piece, placeholder) in CHAINS_IN_PIECES for placeholder in ('Cs', 'Rb'))
-
-
-# SIMPLIFY: isoprenoid_chains, takes_core_double_bonds, max_core_hydroxy and max_core_methyls only add lru_cache; cache
-#   default_isoprenoid_chains / max_core_modifications in structures/isoprenoid/resolve.py and drop these
-@lru_cache(maxsize=None)
-def isoprenoid_chains(core: str) -> str:
-    """Isoprenoid chains of a core piece, e.g. '20:0_20:0', empty if it has none"""
-    return default_isoprenoid_chains(core)
-
-
-@lru_cache(maxsize=None)
-def takes_core_double_bonds(core: str) -> bool:
-    """Whether the core has biphytanyl chains (tetraethers) that can be unsaturated (the chains of archaeols and
-    quinones get their double bonds with core_chains)"""
-    return not default_isoprenoid_chains(core) and max_core_modifications(core, 'double_bonds') > 0
-
-
-@lru_cache(maxsize=None)
-def max_core_hydroxy(core: str) -> int:
-    """Number of hydroxyl groups the rule can add to the core (see isoprenoid.cores.CORE_MODIFICATION_SITES)"""
-    return max_core_modifications(core, 'hydroxy')
-
-
-@lru_cache(maxsize=None)
-def max_core_methyls(core: str) -> int:
-    """Number of methyl groups the rule can add to the core (see isoprenoid.cores.CORE_MODIFICATION_SITES)"""
-    return max_core_modifications(core, 'methyls')
-
-
-def _rings(rings: str) -> str:
-    """Number of rings, crenarchaeols (4 cyclopentane and 1 cyclohexane rings) have 5"""
-    return '5' if rings.lower() == 'cren' else rings
-
-
-# SIMPLIFY: tetraether_isomers / tetraether_of / tetraether_piece / tetraether_rings / _rings overlap
-#   nomenclature/conventions/archlips.parse_tetraether_core (same cren -> piece mapping); move them to
-#   structures/isoprenoid/archlips_cores.py
-@lru_cache(maxsize=None)
-def tetraether_isomers() -> dict[tuple[str, str], list[str]]:
-    """(family, rings) --> unmodified ArchLips cores (the regioisomers) and core pieces with other structures (e.g.
-    GDGT5' with a parallel glycerol), e.g. ('GDGT', '5') --> [GDGT-5a, GDGT-5b, GDGT-Cren, GDGT5, GDGT5']"""
-    out: dict[tuple[str, str], list[str]] = {}
-    for name in archlips_cores():
-        m = CORE_NAME.fullmatch(name)
-        if m and not (m['uns'] or m['homo'] or m['oh']):
-            out.setdefault((m['family'], _rings(m['rings'])), []).append(name)
-    out = {key: sorted(names) for key, names in out.items()}
-    for piece in CORE_PIECES:
-        if (key := tetraether_of(piece)) is None:
-            continue
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore')
-            mol = build_lipid([piece])
-        Chem.RemoveStereochemistry(mol)
-        if Chem.MolToSmiles(mol) not in {archlips_cores()[name] for name in out.get(key, []) if is_archlips_core(name)}:
-            out.setdefault(key, []).append(piece)
-    return out
-
-
-def tetraether_of(core: str) -> tuple[str, str] | None:
-    """(family, rings) of an unmodified tetraether core, e.g. GDGT2 --> (GDGT, 2), GDGT-Cren --> (GDGT, 5)"""
-    if is_archlips_core(core):
-        m = CORE_NAME.fullmatch(core)
-        if m['uns'] or m['homo'] or m['oh']:
-            return None
-        return m['family'], _rings(m['rings'])
-    if m := TETRAETHER_PIECE.fullmatch(core):
-        return m['family'], _rings(m['rings'])
-    return None
-
-
-def tetraether_piece(family: str, rings: str) -> str | None:
-    """Core piece of pieces.json for a tetraether family and number of rings"""
-    for piece in (f'{family}{rings}', f'{family}-Cren' if rings == '5' else None):
-        if piece in ABBREVIATIONS:
-            return piece
-    return None
-
-
-def tetraether_rings(family: str) -> list[str]:
-    """Numbers of rings of a tetraether family with an ArchLips core or a core piece"""
-    rings = {r for f, r in tetraether_isomers() if f == family}
-    rings |= {r for r in map(str, range(9)) if tetraether_piece(family, r)}
-    return sorted(rings, key=int)
-
-
-@lru_cache(maxsize=None)
-def piece_mass(piece: str) -> float:
-    """Monoisotopic mass of a building block without placeholders (tetraether families: the core without rings)"""
-    if piece in TETRAETHER_FAMILIES:
-        piece = tetraether_piece(piece, '0') or f'{piece}-0'
-    try:
-        return ExactMolWt(remove_placeholder_atoms(mol_from_str(smiles_of(piece))))
-    except Exception:
-        return float('inf')
+def _mass(abbr: str) -> float:
+    """Monoisotopic mass of a building block (tetraether families: the core without rings)"""
+    if abbr in TETRAETHER_FAMILIES:
+        abbr = tetraether_piece(abbr, '0') or f'{abbr}-0'
+    return piece_mass(abbr)
 
 
 def _by_mass(labels: list[str]) -> list[str]:
-    return sorted(labels, key=lambda label: piece_mass(abbreviation(label)))
-
-
-def _is_sterol(label: str) -> bool:
-    return abbreviation(label).startswith(('ST ', 'SE '))
+    return sorted(labels, key=lambda label: _mass(abbreviation(label)))
 
 
 HEAD_LABELS = [NO_HEAD] + _by_mass(HEAD_LABELS[1:])
-_LIPID_CORE_LABELS: list[str] = _core_labels(['core lipids'])
-# core lists by class, each sorted by mass
+_CORE_PIECE_LABELS: list[str] = _core_labels(['core lipids']) + _piece_labels(['quinones', 'carotenoids'])
+# core lists by class (pieces.core_class), each sorted by mass
 CORE_CLASSES: dict[str, list[str]] = {
-    'Lipid cores': _by_mass([label for label in _LIPID_CORE_LABELS if not _is_sterol(label)]),
-    'Sterols': _by_mass([label for label in _LIPID_CORE_LABELS if _is_sterol(label)]),
-    'Quinones': _by_mass(_piece_labels(['quinones'])),
-    'Carotenoids': _by_mass(_piece_labels(['carotenoids'])),
+    cls: _by_mass([label for label in _CORE_PIECE_LABELS if core_class(abbreviation(label)) == cls])
+    for cls in CORE_CLASS_NAMES
 }
 CORE_LABELS: list[str] = [label for labels in CORE_CLASSES.values() for label in labels]
 DEFAULT_CORE_LABEL: str = next(label for label in CORE_LABELS if abbreviation(label) == 'AR')
-
-
-# SIMPLIFY: core_class, CORE_CLASSES and _is_sterol classify cores, they belong to structures/pieces.py
-def core_class(label: str) -> str:
-    return next((cls for cls, labels in CORE_CLASSES.items() if label in labels), 'Lipid cores')
-
-
-@lru_cache(maxsize=None)
-def n_attachments(core: str) -> int:
-    """Number of head groups the core takes (placeholders for head groups)"""
-    try:
-        return sum(a.GetSymbol() == 'Fr' for a in mol_from_str(smiles_of(core)).GetAtoms())
-    except Exception:
-        return 0
 
 
 def _labeled(parent: tk.Misc, row: int, label: str, widget: tk.Widget, column: int = 0) -> tk.Widget:
@@ -227,21 +111,22 @@ def _visible(widget: tk.Widget) -> bool:
     return getattr(widget, 'visible', True)
 
 
-# SIMPLIFY: duplicates the chain parsing of Chain.from_lipidmaps (structures/chains.py) and lipidmaps.py; use it
 def parse_chains(chains: str) -> list[str]:
-    """'16:0_18:1' or '18:1/16:0;(2OH)' --> ['C16:0', 'C18:1'] or ['C18:1', 'C16:0;(2OH)'], empty --> []"""
+    """'16:0_18:1' or '18:1/16:0;(2OH)' --> ['C16:0', 'C18:1'] or ['C18:1', 'C16:0;(2OH)'], empty --> [] (the chains
+    are kept as written, Chain.from_lipidmaps would normalize them, e.g. ;O;O to ;2O)"""
     out = []
     for chain in re.split(r'[_/]', chains.strip()) if chains.strip() else []:
-        match = re.fullmatch(r'C?(\d+):(\d+)((?:;(?:\(\d+OH\)|\d*O))*)', chain.strip())
-        if match is None:
+        if re.fullmatch('C?' + CHAIN_PATTERN, chain.strip()) is None:
             raise ValueError(f'chain "{chain}" must have the form 34:1 (carbon atoms:double bonds), optionally '
                              f'with hydroxyl groups like 16:0;(2OH) or 24:0;O')
-        out.append(f'C{match.group(1)}:{match.group(2)}{match.group(3)}')
+        out.append('C' + chain.strip().removeprefix('C'))
     return out
 
 
-# SIMPLIFY: re-implements Lipid(heads, core, chains, core_*).mol() (structures/lipid.py); move the checks (unknown core,
-#   takes chains, isoprenoid chains) into Lipid and call Lipid(...).mol() here
+# SIMPLIFY (not done, would change results): Lipid(heads, core, chains, core_*).mol() builds with sort_chains=False and
+#   split_chain only for one chain, and Lipid canonicalizes the building blocks (head group aliases, cores that are a
+#   head group on another core, which changes the piece tags of the atoms) and raises NotSupported for head groups with
+#   chains without a chain; build_ipl keeps the options of the GUI and the pieces as selected
 def build_ipl(
         head: str | None,
         core: str,
@@ -271,7 +156,7 @@ def build_ipl(
             raise ValueError(f'unknown head group {head_}')
     if chains and not any(takes_chains(p) for p in (head, head2, core) if p):
         raise ValueError(f'{core} cannot be connected to chains')
-    if core_chains and not isoprenoid_chains(core):
+    if core_chains and not default_isoprenoid_chains(core):
         raise ValueError(f'core {core} has no isoprenoid chains')
     if core_double_bonds and not takes_core_double_bonds(core):
         raise ValueError(f'core {core} has no biphytanyl chains')
@@ -289,8 +174,6 @@ def build_ipl(
         )
 
 
-# SIMPLIFY: this is Lipid.name (standard_name falls back to the LipidCalculator name); only a second head group without
-#   a first one needs a placeholder head in Lipid
 def display_name(head: str | None, core: str, chains: list[str], head2: str | None = None,
                  core_chains: str | None = None, core_double_bonds: int = 0, core_hydroxy: int = 0,
                  core_methyls: int = 0) -> str:
@@ -301,7 +184,7 @@ def display_name(head: str | None, core: str, chains: list[str], head2: str | No
     if head or not head2:
         lipid = Lipid(tuple(h for h in (head, head2) if h), core, tuple(chains), **modifications)
         try:
-            return standard_name(lipid)
+            return lipid.name
         except Exception:
             pass
     return ipl_name(head, core, chains, head2=head2, **modifications)
@@ -473,7 +356,7 @@ class SingleIPLFrame(_StructureFrame):
     def __init__(self, master, send_targets: SendTargets = None, **kwargs):
         super().__init__(master, **kwargs)
         self.head_var = tk.StringVar(self, value=NO_HEAD)
-        self.core_class_var = tk.StringVar(self, value=core_class(DEFAULT_CORE_LABEL))
+        self.core_class_var = tk.StringVar(self, value=core_class(abbreviation(DEFAULT_CORE_LABEL)))
         self.core_var = tk.StringVar(self, value=DEFAULT_CORE_LABEL)
         self.chains_var = tk.StringVar(self, value='34:1')
         self.head2_var = tk.StringVar(self, value=NO_HEAD)
@@ -620,21 +503,21 @@ class SingleIPLFrame(_StructureFrame):
         core = self._core()
         known = core in ABBREVIATIONS or is_archlips_core(core)
         # head groups that the core can take
-        n_heads = n_attachments(core) if known else 0
+        n_heads = n_head_sites(core) if known else 0
         for k, head_cb in enumerate(self.head_cbs):
             _show(head_cb, k < n_heads)
         _show(self.core_db_entry, known and takes_core_double_bonds(core))
         self.core_db_var.set(0)
-        for entry, var, maximum in ((self.core_oh_entry, self.core_oh_var, max_core_hydroxy),
-                                    (self.core_me_entry, self.core_me_var, max_core_methyls)):
-            n = maximum(core) if known else 0
+        for entry, var, kind in ((self.core_oh_entry, self.core_oh_var, 'hydroxy'),
+                                 (self.core_me_entry, self.core_me_var, 'methyls')):
+            n = max_core_modifications(core, kind) if known else 0
             entry.configure(to=max(n, 1))
             _show(entry, bool(n))
             var.set(0)
         any_modification = any(_visible(w) for w in (self.rings_cb, self.core_db_entry, self.core_oh_entry,
                                                       self.core_me_entry))
         self.modifications_hint.grid() if any_modification else self.modifications_hint.grid_remove()
-        chains = isoprenoid_chains(core) if known else ''
+        chains = default_isoprenoid_chains(core) if known else ''
         self.core_chains_var.set(chains)
         _show(self.core_chains_entry, bool(chains))
         self.core_chains_hint.grid() if chains else self.core_chains_hint.grid_remove()
@@ -711,7 +594,7 @@ class SingleIPLFrame(_StructureFrame):
         self.status_var.set('')
 
         # only name the isoprenoid chains if they differ from the core
-        if core_chains == isoprenoid_chains(core):
+        if core_chains == default_isoprenoid_chains(core):
             core_chains = None
         self.show_mol(mol, display_name(head, core, chains, head2=head2, core_chains=core_chains, **modifications))
 
@@ -723,7 +606,7 @@ BLOCK_CHAIN_FIELDS: list[tuple[str, str, int, int]] = [
     ('C atoms', 'n_carbons', 40, 80),
     ('Cyclopentane rings', 'n_cyclopentanes', 0, 8),
     ('Cyclohexane rings', 'n_cyclohexanes', 0, 4),
-    ('Hydroxyl groups', 'n_hydroxy', 0, 8),
+    ('Hydroxyl groups', 'hydroxy', 0, 8),
     ('Double bonds', 'n_double_bonds', 0, 16),
 ]
 
@@ -856,7 +739,7 @@ class BatchIPLFrame(ttk.Frame):
         self.archaeol_carbons_var = tk.StringVar(self, value='20, 25')
         self.status_var = tk.StringVar(self, value='Select head groups, cores and adducts, then press "Generate".')
         # cores are listed by class, the selection is kept when switching between classes
-        self.core_class_var = tk.StringVar(self, value=core_class(DEFAULT_CORE_LABEL))
+        self.core_class_var = tk.StringVar(self, value=core_class(abbreviation(DEFAULT_CORE_LABEL)))
         self._core_selection: set[str] = {abbreviation(DEFAULT_CORE_LABEL)}
         self._build()
         self._update_sections()
@@ -988,45 +871,6 @@ class BatchIPLFrame(ttk.Frame):
         return dict(heads=heads, cores=cores, adducts=adducts, chains=chains, iso=iso,
                     archaeol_carbons=archaeol_carbons, all_isomers=self.all_isomers_var.get())
 
-    # SIMPLIFY: domain logic (the series of lipids of a head group and core for the chain ranges), next to
-    #   kendrick_overview.tg_series; a library function could be scripted and tested
-    @staticmethod
-    def _combinations(head: str | None, core: str, params: dict) -> list[dict]:
-        """Keyword arguments of build_ipl for one head group and core: chain compositions for cores with chains,
-        series of rings, isomers, double bonds, hydroxyl and methyl groups for tetraethers, chains for archaeols
-        (combinations the rules cannot place are left out)"""
-        iso = params['iso']
-        if takes_chains(core):
-            return [dict(head=head, core=core, chains=[chain]) for chain in params['chains']]
-        if core in TETRAETHER_FAMILIES:
-            cores = []
-            for rings in tetraether_rings(core):
-                if int(rings) not in iso['rings']:
-                    continue
-                isomers = tetraether_isomers().get((core, rings)) or [tetraether_piece(core, rings)]
-                cores += [i for i in (isomers if params['all_isomers'] else isomers[:1]) if i]
-            out = []
-            for c in cores:
-                n_hydroxy, n_methyls = max_core_hydroxy(c), max_core_methyls(c)
-                out += [dict(head=head, core=c, chains=[], core_double_bonds=db, core_hydroxy=oh, core_methyls=me)
-                        for db, oh, me in product(iso['core_double_bonds'], iso['core_hydroxy'], iso['core_methyls'])
-                        if oh <= n_hydroxy and me <= n_methyls]
-            return out
-        if core == 'AR':
-            # pairs of chains, each pair once (ArchLips does not distinguish the sn positions), hydroxyl groups at
-            # C3 as in ArchLips names (e.g. 20:1(OH)_20:0), on either chain if they differ
-            chains = sorted({f'{c}:{db}' for c in params['archaeol_carbons'] for db in iso['archaeol_db']
-                             if c % 5 == 0 and db <= c // 5}, key=lambda s: tuple(map(int, s.split(':'))))
-            out = []
-            for k, a in enumerate(chains):
-                for b in chains[k:]:
-                    for oh in iso['core_hydroxy']:
-                        variants = {0: [(a, b)], 1: [(f'{a}(OH)', b)] + ([(f'{b}(OH)', a)] if a != b else []),
-                                    2: [(f'{a}(OH)', f'{b}(OH)')]}.get(oh, [])
-                        out += [dict(head=head, core=core, chains=[], core_chains=f'{c1}_{c2}') for c1, c2 in variants]
-            return out
-        return [dict(head=head, core=core, chains=[])]
-
     @staticmethod
     def _modifications(combo: dict) -> str:
         """e.g. '2 DB, 1 OH'"""
@@ -1040,7 +884,8 @@ class BatchIPLFrame(ttk.Frame):
             show_error(self, e)
             return
         combos = [combo for head, core in product(params['heads'], params['cores'])
-                  for combo in self._combinations(head, core, params)]
+                  for combo in ipl_series(head, core, params['chains'], params['iso'], params['archaeol_carbons'],
+                                          params['all_isomers'])]
         if len(combos) > 20_000 and not messagebox.askyesno(
                 'Large batch', f'This generates {len(combos)} structures and may take a while. Continue?',
                 parent=self.winfo_toplevel()):

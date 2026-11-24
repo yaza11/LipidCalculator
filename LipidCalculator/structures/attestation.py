@@ -34,7 +34,9 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from typing import Iterable, Iterator
 
-from LipidCalculator.structures.assembly import END, Assembly, Options, AssemblyRules, core_infos
+from LipidCalculator.logging_utils import default_workers, quiet
+from LipidCalculator.structures.assembly import END, Assembly, Options, AssemblyRules, core_infos, isoprenoid_core, \
+    sphingoid_sites
 
 ATTESTATION_FILE: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
                                      'attested_combinations.json.gz')
@@ -54,41 +56,31 @@ AssemblyPath = tuple[str, tuple[str, ...], tuple, tuple[int, int, int]]
 # ---------------------------------------------------------------------------------------------------------------------
 # lipids -> paths
 # ---------------------------------------------------------------------------------------------------------------------
-# SIMPLIFY: sum composition / sphingoid split written three times: here, assembly._fatty_sums and
-#   atlas._species_fallback; one helper in structures/core_variants.py
 def _sum_value(core: str, sites, chains: tuple[str, ...]) -> tuple[str, ...] | None:
     """The sum composition of chains given per site, as the sum step of the tree writes it (see assembly._fatty_sums),
     None if it has no such value (lyso lipids: an empty site)"""
     from LipidCalculator.structures.chains import Chain
-    from LipidCalculator.structures.core_variants import sphingoid_species
+    from LipidCalculator.structures.core_variants import sum_composition
     parsed = [Chain.parse(c) for c in chains]
     if len(parsed) == 1:
         return (str(parsed[0]),)
     if any(c.is_empty for c in parsed) or len(parsed) != len(sites):
         return None
-    carbons, double_bonds = sum(c.carbons for c in parsed), sum(c.double_bonds for c in parsed)
-    hydroxy = sum(c.n_hydroxy for c in parsed)
-    if len(sites) == 2 and any(s.kind == 'sphingoid base' for s in sites):
-        split = sphingoid_species(core, carbons, double_bonds)
-        if split is None:
-            return None
-        (c_sph, db_sph), (c_acyl, db_acyl) = split
-        return str(Chain(c_sph, db_sph)), str(Chain(c_acyl, db_acyl, hydroxy=hydroxy))
-    return (str(Chain(carbons, double_bonds, hydroxy=hydroxy)),)
+    return sum_composition(core, sphingoid_sites(sites), sum(c.carbons for c in parsed),
+                           sum(c.double_bonds for c in parsed), sum(c.n_hydroxy for c in parsed))
 
 
-# SIMPLIFY: the lipid -> steps logic is written twice: here and AssemblyRules.steps (isoprenoid spec, presets, template
-#   chains); one AssemblyRules.path(lipid, mode) that both use (also for AttestedRules.contains)
 def assembly_path(rules: AssemblyRules, lipid) -> AssemblyPath | str:
-    """The path of the lipid in the tree of the rules, or the reason why it has none"""
-    from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, isoprenoid_spec
-    from LipidCalculator.structures.isoprenoid.cores import format_isoprenoid_chains, \
-        parse_isoprenoid_spec
+    """The path of the lipid in the tree of the rules, or the reason why it has none. Unlike AssemblyRules.steps (the
+    candidate paths of contains) it gives the single path at the granularity of the tree: chains of families in sum
+    mode as sum composition, tetraethers as the named core with its isomer, the default chains of templates"""
+    from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains
+    from LipidCalculator.structures.isoprenoid.cores import format_isoprenoid_chains
     mods = (lipid.core_double_bonds, lipid.core_hydroxy, lipid.core_methyls)
     heads = tuple(lipid.heads)
-    spec = isoprenoid_spec(lipid.core)
-    if spec is not None:
-        core_type, blocks, _ = parse_isoprenoid_spec(spec)
+    iso = isoprenoid_core(lipid.core)
+    if iso is not None:
+        _, core_type, blocks = iso
         if core_type not in core_infos():
             return f'isoprenoid core type {core_type} not in the tree'
         mode = rules._chain_mode(core_type)
@@ -125,7 +117,7 @@ def assembly_path(rules: AssemblyRules, lipid) -> AssemblyPath | str:
             chains = ()
     else:
         return 'core not in the tree'
-    if any(mods) and spec is None:
+    if any(mods) and iso is None:
         return 'modifications of a core that is not built from isoprene units'
     if len(heads) > core_infos()[core].n_head_sites:
         return 'more head groups than head group sites'
@@ -332,17 +324,10 @@ class AttestedRules(AssemblyRules):
             return replace(super().lipid(replace(a, chains=(core,))), isomer=isomer)
         return super().lipid(a)
 
-    # SIMPLIFY: same recursion as AssemblyRules.walk and AssemblyRules.count; one _complete_assemblies(a) generator to
-    #   map over
     def paths(self, a: Assembly = Assembly()) -> Iterator[AssemblyPath]:
         """The attested paths below a (as walk, without building the lipids)"""
-        options = self.options(a)
-        if options is None:
-            if self.allowed(a):
-                yield a.core, a.heads, a.chains, a.modifications
-            return
-        for value in options:
-            yield from self.paths(self.add(a, options, value))
+        for c in self._complete_assemblies(a):
+            yield c.core, c.heads, c.chains, c.modifications
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -368,15 +353,6 @@ def _parse_lmsd_record(record: dict):
     return 'LMSD', None
 
 
-def _init_worker() -> None:
-    import logging
-    import warnings
-    from rdkit import RDLogger
-    warnings.simplefilter('ignore')
-    RDLogger.DisableLog('rdApp.*')
-    logging.disable(logging.WARNING)
-
-
 def reference_lipids(library: str | None, lmsd: str | None, workers: int | None = None) -> list[tuple[str, object]]:
     """(source, Lipid) of the names of the reference library and LMSD, Lipid None if the name cannot be parsed"""
     import sqlite3
@@ -393,7 +369,7 @@ def reference_lipids(library: str | None, lmsd: str | None, workers: int | None 
     if lmsd:
         from LipidCalculator.databases.lmsd import read_sdf
         records = read_sdf(lmsd)
-    with Pool(workers or max(1, (os.cpu_count() or 2) - 1), initializer=_init_worker) as pool:
+    with Pool(workers or default_workers(), initializer=quiet) as pool:
         out = pool.map(_parse_library_entry, entries, chunksize=500)
         out += pool.map(_parse_lmsd_record, records, chunksize=200)
     return out
@@ -404,7 +380,7 @@ def build_attestation(rules: AssemblyRules | None = None, library: str | None = 
     """Attestation of the names of the reference library and LMSD (defaults of databases/atlas.py)"""
     from LipidCalculator.databases.atlas import LMSD_PATH
     from LipidCalculator.databases.reference_library import REFERENCE_LIBRARY_PATH
-    _init_worker()
+    quiet()
     rules = rules or AssemblyRules.load()
     lipids = reference_lipids(library or REFERENCE_LIBRARY_PATH, lmsd or LMSD_PATH, workers)
     unparsed = Counter(source for source, lipid in lipids if lipid is None)

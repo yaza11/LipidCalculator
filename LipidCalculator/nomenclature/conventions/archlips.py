@@ -14,7 +14,10 @@ import re
 from functools import lru_cache
 
 from LipidCalculator.structures.isoprenoid.archlips_cores import (
-    CORE_NAME, UNSATURATION, TETRAETHER_FAMILIES, archlips_cores, is_archlips_core
+    CORE_NAME, TETRAETHER_FAMILIES, TETRAETHER_PIECE, archlips_cores, is_archlips_core
+)
+from LipidCalculator.nomenclature.modification_prefix import (
+    PREFIX_PATTERN, UNSATURATION_WORDS, format_prefix, parse_prefix
 )
 from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, parse_isoprenoid_spec_chains
 from LipidCalculator.structures.pieces import (
@@ -33,32 +36,10 @@ DIMERS: dict[str, str] = vocabulary.archlips_core_names('dimer')
 # quinones: ArchLips name -> abbreviation
 QUINONES: dict[str, str] = vocabulary.archlips_core_names('quinone')
 QUINONE_NAMES: dict[str, str] = {core: format for format, core in QUINONES.items()}
-UNSATURATION_PREFIX: dict[int, str] = {v: k for k, v in UNSATURATION.items()}
-TETRAETHER: str = (r'(?:(?:' + '|'.join(UNSATURATION) + r')-uns-)?(?:Homo-\d?Me-)?(?:\d?OH-)?'
-                                                        r'(?:' + '|'.join(TETRAETHER_FAMILIES) + r')(?:-|$)')
+TETRAETHER: str = PREFIX_PATTERN + r'(?:' + '|'.join(TETRAETHER_FAMILIES) + r')(?:-|$)'
 TETRAETHER_NAME = re.compile(r'^(?P<head>.*?)-?(?P<core>' + TETRAETHER + r'.*)$')
-# tetraether pieces of pieces.json, e.g. GDGT0, GDD-Cren, GDGT5' (antiparallel regioisomer of crenarchaeol)
-TETRAETHER_PIECE = re.compile(r'(?P<family>' + '|'.join(TETRAETHER_FAMILIES) + r')-?(?P<rings>\d|Cren)(?P<prime>\'?)')
 # isoprenoid chains of archaeol in ArchLips notation
 ARCHAEOL_CHAINS: str = '20:0_20:0'
-
-
-# SIMPLIFY: modification prefix parsed / written here and in lipidcalculator.py and explorer/trees._prefix_key, see the
-#   note there
-def _count(prefix: str | None, default: int = 1) -> int:
-    """'2OH-' --> 2, 'OH-' --> 1, 'Homo-2Me-' --> 2, None --> 0"""
-    if not prefix:
-        return 0
-    digits = re.search(r'\d', prefix)
-    return int(digits.group(0)) if digits else default
-
-
-def _modification_prefix(n_double_bonds: int, n_methyls: int, n_hydroxy: int) -> str:
-    """e.g. Di-uns-Homo-Me-OH-"""
-    uns = f'{UNSATURATION_PREFIX[n_double_bonds]}-uns-' if n_double_bonds else ''
-    homo = f'Homo-{n_methyls if n_methyls > 1 else ""}Me-' if n_methyls else ''
-    oh = f'{n_hydroxy if n_hydroxy > 1 else ""}OH-' if n_hydroxy else ''
-    return uns + homo + oh
 
 
 def head_abbreviation(head: str) -> str:
@@ -93,7 +74,8 @@ def parse_tetraether_core(name: str) -> dict:
     m = CORE_NAME.fullmatch(name)
     if m is None:
         raise NotSupported(f'{name} is not a tetraether core')
-    n_double_bonds = UNSATURATION[m['uns']] if m['uns'] else 0
+    modifications, _ = parse_prefix(name[:m.start('family')])
+    n_double_bonds = modifications['core_double_bonds']
     if n_double_bonds and is_archlips_core(name[m.end('uns') + len('-uns-'):]):
         return dict(core=name[m.end('uns') + len('-uns-'):], core_double_bonds=n_double_bonds)
     family, rings, isomer = m['family'], m['rings'], m['isomer']
@@ -105,8 +87,7 @@ def parse_tetraether_core(name: str) -> dict:
     if base is None:
         raise NotSupported(f'core {name} missing')
     # the label of the name identifies the isomer (it may refer to the position of the head group, e.g. Gly-2OH-GDD-2a)
-    return dict(core=base, core_double_bonds=n_double_bonds, core_methyls=_count(m['homo']),
-                core_hydroxy=_count(m['oh']), isomer=isomer or None)
+    return dict(core=base, **modifications, isomer=isomer or None)
 
 
 def parse(name: str) -> Lipid:
@@ -158,15 +139,17 @@ def _species_tetraether_name(lipid: Lipid) -> str | None:
     n_double_bonds, n_methyls, n_hydroxy = lipid.core_double_bonds, lipid.core_methyls, lipid.core_hydroxy
     if is_archlips_core(core):
         m = CORE_NAME.fullmatch(core)
-        n_double_bonds += UNSATURATION[m['uns']] if m['uns'] else 0
-        n_methyls, n_hydroxy = n_methyls + _count(m['homo']), n_hydroxy + _count(m['oh'])
+        modifications, _ = parse_prefix(core[:m.start('family')])
+        n_double_bonds += modifications['core_double_bonds']
+        n_methyls += modifications['core_methyls']
+        n_hydroxy += modifications['core_hydroxy']
         family, rings = m['family'], m['rings']
     elif is_isoprenoid_spec(core):
         family, chains = parse_isoprenoid_spec_chains(core)
         if family not in TETRAETHER_FAMILIES:
             return None
         n_cp, n_ch = sum(c.total_cyclopentanes for c in chains), sum(c.total_cyclohexanes for c in chains)
-        n_hydroxy += sum(c.total_hydroxy for c in chains)
+        n_hydroxy += sum(c.n_hydroxy for c in chains)
         n_double_bonds += sum(c.n_double_bonds for c in chains)
         n_methyls += sum(len(c.methyls) for c in chains)
         if n_ch and (n_ch, n_cp) != (1, 4):
@@ -180,9 +163,9 @@ def _species_tetraether_name(lipid: Lipid) -> str | None:
         rings += m['prime']
     else:
         return None
-    if n_double_bonds and n_double_bonds not in UNSATURATION_PREFIX:
+    if n_double_bonds and n_double_bonds not in UNSATURATION_WORDS:
         return None
-    return f'{_modification_prefix(n_double_bonds, n_methyls, n_hydroxy)}{family}-{rings}'
+    return f'{format_prefix(n_double_bonds, n_methyls, n_hydroxy)}{family}-{rings}'
 
 
 def format_tetraether_core(lipid: Lipid) -> str | None:
@@ -211,10 +194,10 @@ def _archaeol_chains(lipid: Lipid) -> str | None:
         tokens = (lipid.core_chains or ARCHAEOL_CHAINS).split('_')
     elif is_isoprenoid_spec(lipid.core):
         core_type, chains = parse_isoprenoid_spec_chains(lipid.core)
-        if core_type != 'AR' or any(c.total_cyclopentanes or c.total_cyclohexanes or c.total_hydroxy > 1 or c.methyls
+        if core_type != 'AR' or any(c.total_cyclopentanes or c.total_cyclohexanes or c.n_hydroxy > 1 or c.methyls
                                     for c in chains):
             return None
-        tokens = [f'{c.n_carbons}:{c.n_double_bonds}' + ('(OH)' if c.total_hydroxy else '') for c in chains]
+        tokens = [f'{c.n_carbons}:{c.n_double_bonds}' + ('(OH)' if c.n_hydroxy else '') for c in chains]
     else:
         return None
     if lipid.core_methyls:

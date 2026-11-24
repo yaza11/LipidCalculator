@@ -21,14 +21,14 @@ import re
 import sqlite3
 import sys
 import time
-import warnings
 from multiprocessing import Pool
 
 import pandas as pd
-from rdkit import Chem, RDLogger
+from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
 from LipidCalculator import Composition
+from LipidCalculator.logging_utils import default_workers, quiet
 from LipidCalculator.structures.build import build_lipid
 from LipidCalculator.structures.lipid import NotSupported
 from LipidCalculator.databases.reference_library import parse_library_name
@@ -86,11 +86,6 @@ def check_entry(entry: tuple[str, str, str | None]) -> dict:
     return row
 
 
-def _init_worker() -> None:
-    warnings.simplefilter('ignore')
-    RDLogger.DisableLog('rdApp.*')
-
-
 def load_database(path: str) -> pd.DataFrame:
     """Unique lipid names with formula and SMILES of a lipid library database"""
     con = sqlite3.connect(f'file:{os.path.abspath(path)}?mode=ro', uri=True)
@@ -112,11 +107,11 @@ def run(path: str, workers: int = None, sample: int = None, seed: int = 0, verbo
     if sample is not None and sample < len(df):
         df = df.sample(sample, random_state=seed)
     entries = list(zip(df.name, df.formula, df.smiles))
-    workers = workers or max(os.cpu_count() - 1, 1)
+    workers = workers or default_workers()
     if verbose:
         print(f'checking {len(entries)} lipids with {workers} workers')
     rows = []
-    with Pool(workers, initializer=_init_worker) as pool:
+    with Pool(workers, initializer=quiet, initargs=(False,)) as pool:
         for i, row in enumerate(pool.imap_unordered(check_entry, entries, chunksize=200), start=1):
             rows.append(row)
             if verbose and i % 50_000 == 0:

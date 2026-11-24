@@ -93,14 +93,14 @@ def features(lipid) -> StructureFeatures:
         core_type, chains = iso
         return StructureFeatures('isoprenoid', core_type, sum(c.total_cyclopentanes for c in chains),
                         sum(c.total_cyclohexanes for c in chains),
-                        mods['hydroxy'] + sum(c.total_hydroxy for c in chains),
+                        mods['hydroxy'] + sum(c.n_hydroxy for c in chains),
                         mods['double_bonds'] + sum(c.n_double_bonds for c in chains),
                         mods['methyls'] + sum(len(c.methyls) for c in chains))
     if lipid.core in ISOPRENOID_TEMPLATES:
         template = ISOPRENOID_TEMPLATES[lipid.core]
         chains = parse_isoprenoid_chains(lipid.core_chains or template.isoprenoid_chains, in_units=template.in_units)
         kind = 'quinone' if ABBREVIATION_TO_GROUP.get(lipid.core) == 'quinones' else 'template'
-        return StructureFeatures(kind, hydroxy=sum(c.total_hydroxy for c in chains),
+        return StructureFeatures(kind, hydroxy=sum(c.n_hydroxy for c in chains),
                         double_bonds=sum(c.n_double_bonds for c in chains))
     if lipid.chains:
         chains = [Chain.parse(c) for c in lipid.chains]
@@ -119,18 +119,21 @@ def _chain_sites(lipid):
 def open_aspects(lipid) -> frozenset[str]:
     """Aspects of the structure that the building blocks and the name they were parsed from (Lipid.unspecified_aspects)
     leave open, the builder places them by its rules"""
+    return _open_aspects(lipid, features(lipid))
+
+
+def _open_aspects(lipid, f: StructureFeatures) -> frozenset[str]:
     from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_core_specs
     from LipidCalculator.structures.chains import Chain
     from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec
     from LipidCalculator.structures.pieces import ISOPRENOID_TEMPLATES
-    f = features(lipid)
     out = set()
     if f.kind == 'isoprenoid':
         core_type, chains = _isoprenoid_chains(lipid)
         # positions are defined by an ArchLips core (a modeled regioisomer, see the evidence) or by a block spec with
         # positions; presets of pieces.json (GDGT2) and numbers without position are representatives
         explicit_spec = is_isoprenoid_spec(lipid.core) and not any(
-            c.n_cyclopentanes or c.n_cyclohexanes or c.n_hydroxy for c in chains)
+            c.n_cyclopentanes or c.n_cyclohexanes or c.hydroxy for c in chains)
         placed = (lipid.core in archlips_core_specs() or explicit_spec) and lipid.isomer is None
         if f.cyclopentanes + f.cyclohexanes and not placed:
             out.add('ring placement')
@@ -285,6 +288,10 @@ def evidence(lipid) -> list[dict]:
 def present_aspects(lipid) -> frozenset[str]:
     """Aspects that the structure shows (e.g. ring placement only with rings)"""
     f = features(lipid)
+    return _present_aspects(lipid, f, _open_aspects(lipid, f))
+
+
+def _present_aspects(lipid, f: StructureFeatures, open_: frozenset[str]) -> frozenset[str]:
     out = {'head attachment'} if lipid.heads else set()
     if f.cyclopentanes + f.cyclohexanes:
         out.add('ring placement')
@@ -298,17 +305,20 @@ def present_aspects(lipid) -> frozenset[str]:
         out.add('crosslink position')
     if f.core_type in ('GDGT', 'BDGT', 'PDGT', 'GMGT'):
         out.add('glycerol configuration')
-    return frozenset(out | open_aspects(lipid))
+    return frozenset(out | open_)
 
 
-# SIMPLIFY: present_aspects is called in a double loop and recomputes features and open_aspects (open_aspects calls
-#   _isoprenoid_chains twice); compute them once
 def representative_aspects(lipid) -> dict[str, str]:
     """Aspects shown in the built structure that are only representative: left open by the name, or not established
     in the literature for the lipid's families (aspect -> reason)"""
-    out = {a: 'not defined by the name' for a in open_aspects(lipid)}
-    for entry in evidence(lipid):
+    f = features(lipid)
+    open_ = _open_aspects(lipid, f)
+    present = _present_aspects(lipid, f, open_)
+    out = {a: 'not defined by the name' for a in open_}
+    for entry in _evidence()['families']:
+        if not _matches(entry['match'], f, lipid):
+            continue
         for aspect, info in entry['aspects'].items():
-            if aspect in present_aspects(lipid) and aspect not in out and info['status'] != 'established':
+            if aspect in present and aspect not in out and info['status'] != 'established':
                 out[aspect] = f'{info["status"]} ({entry["name"]}): {info["note"]}'
     return out
