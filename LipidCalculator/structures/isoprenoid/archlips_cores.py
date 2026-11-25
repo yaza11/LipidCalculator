@@ -8,9 +8,12 @@ from isoprene units with the positions of their modifications (isoprenoid/cores.
 GDGT(40:0(cp7)_40:0(cp7'))), structures that cannot be described like this as SMILES. They can be used as core pieces:
 head groups bond to the free primary OH groups, those of the polyols first, then those at chain ends.
 
-The table is created from the ArchLips spectral library (msp, Zenodo doi:10.5281/zenodo.16040382) with
-scripts/import_archlips_cores.py. Like its source it is licensed under CC BY-NC 4.0, unlike the code (see
-structures/data/NOTICE.txt).
+The table is created from the ArchLips spectral library (msp, Zenodo doi:10.5281/zenodo.16040382) with build_table
+(structures recognized by isoprenoid/recognize.py). Like its source it is licensed under CC BY-NC 4.0, unlike the code
+(see structures/data/NOTICE.txt).
+
+    python -m LipidCalculator.structures.isoprenoid.archlips_cores path/to/Archlips_Full_spectral_library.msp
+        [path/to/archlips_cores.json]
 """
 import json
 import os
@@ -24,6 +27,9 @@ from LipidCalculator.structures.placeholders import add_head_placeholder, placeh
 PATH_TABLE: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data',
                                'archlips_cores.json')
 UNSATURATION: dict[str, int] = {'Mono': 1, 'Di': 2, 'Tri': 3, 'Tetra': 4, 'Penta': 5, 'Hexa': 6, 'Hepta': 7, 'Octa': 8}
+# ArchLips cores with a structure that is not used: GDGT-Cren is antiparallel, crenarchaeol has parallel glycerols
+# (Holzheimer et al. 2021), ArchLips names map to the pieces.json piece GDGT5 instead
+EXCLUDED: set[str] = {'GDGT-Cren'}
 TETRAETHER_FAMILIES: list[str] = ['GDGT', 'BDGT', 'PDGT', 'GDD', 'BDD', 'PDD', 'GTGT', 'GMGT']
 # e.g. Di-uns-Homo-Me-OH-GDGT-2a: unsaturation, methylation, hydroxylation, family, number of rings and isomer
 CORE_NAME = re.compile(
@@ -156,3 +162,60 @@ def tetraether_rings(family: str) -> list[str]:
     rings = {r for f, r in tetraether_isomers() if f == family}
     rings |= {r for r in map(str, range(9)) if tetraether_piece(family, r)}
     return sorted(rings, key=int)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# import from the ArchLips spectral library
+# ---------------------------------------------------------------------------------------------------------------------
+def smiles_to_isoprenoid_spec(smiles: str) -> str:
+    """Spec of isoprenoid/cores.py that builds the structure (verified), the SMILES if there is none"""
+    from rdkit import Chem
+    from LipidCalculator.structures.placeholders import remove_placeholder_atoms
+    from LipidCalculator.structures.isoprenoid.recognize import NotRecognized, recognize_smiles
+
+    try:
+        spec = recognize_smiles(smiles)
+    except NotRecognized:
+        return smiles
+    rebuilt = _canonical(remove_placeholder_atoms(isoprenoid_spec_mol(spec)))
+    return spec if rebuilt == _canonical(Chem.MolFromSmiles(smiles)) else smiles
+
+
+def build_table(path_msp: str, path_out: str = PATH_TABLE) -> dict[str, str]:
+    """Collect the head-group-free tetraether cores of an ArchLips msp library as specs of isoprenoid/cores.py (SMILES
+    for those that cannot be built from isoprene units)"""
+    from rdkit import Chem, RDLogger
+    RDLogger.DisableLog('rdApp.*')
+
+    # the order in which the polyols take head groups (heads=..., determined from the IPLs of the library, see
+    # isoprenoid.cores.CoreOptions) is kept for the cores whose structure did not change
+    previous = archlips_core_specs()
+    table: dict[str, str] = {}
+    name = None
+    with open(path_msp, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            key, _, value = line.partition(':')
+            key = key.strip().lower()
+            if key == 'name':
+                name = value.strip()
+            elif key == 'smiles' and name and name not in table and CORE_NAME.fullmatch(name) \
+                    and name not in EXCLUDED:
+                table[name] = smiles_to_isoprenoid_spec(_canonical(Chem.MolFromSmiles(value.strip())))
+                old = previous.get(name, '')
+                if (m := re.fullmatch(r'(.+);(heads=[\d,]+)\)', old)) and m[1] + ')' == table[name]:
+                    table[name] = old
+    with open(path_out, 'w', encoding='utf-8') as f:
+        json.dump(dict(sorted(table.items())), f, indent=1)
+    for cached in (archlips_core_specs, archlips_cores, archlips_core_smiles):
+        cached.cache_clear()
+    return table
+
+
+if __name__ == '__main__':
+    import argparse
+
+    parser = argparse.ArgumentParser(description='Create the table of ArchLips cores from the ArchLips spectral library')
+    parser.add_argument('msp', help='ArchLips spectral library, e.g. Archlips_Full_spectral_library.msp')
+    parser.add_argument('out', nargs='?', default=PATH_TABLE, help='output table (default: structures/data)')
+    args = parser.parse_args()
+    print(f'{len(build_table(args.msp, args.out))} cores written to {args.out}')
