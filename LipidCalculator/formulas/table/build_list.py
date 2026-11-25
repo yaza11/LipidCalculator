@@ -188,7 +188,4 @@ def save_all_candidates(path_folder_save: str, n_processes: int | None = None) -
 
 
 if __name__ == '__main__':
-    path_folder_save = r"C:\Users\Yannick Zander\Downloads\formulas"
-
-    n_compounds: int = save_all_candidates(path_folder_save)
-    print(f'saved {n_compounds} candidates to {path_folder_save}')
+    pass

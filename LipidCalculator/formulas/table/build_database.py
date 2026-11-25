@@ -112,8 +112,4 @@ def create_database(path_folder_candidates: str, path_db: str) -> int:
 
 
 if __name__ == '__main__':
-    path_folder_candidates = r"C:\Users\Yannick Zander\Downloads\formulas"
-    path_db = r"C:\Users\Yannick Zander\Downloads\formulas.duckdb"
-
-    n: int = create_database(path_folder_candidates, path_db)
-    print(f'wrote {n} rows to {path_db}')
+    pass

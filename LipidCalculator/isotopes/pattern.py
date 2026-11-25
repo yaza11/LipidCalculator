@@ -413,24 +413,8 @@ def direct_predict_d13C(formula, iso_pattern: IsotopePattern | tuple, d2H: float
     rC13 = (I1 / I0 - contribution_H - contribution_O - contribution_N) / nC
     return (rC13 / f_VPDB_C13 - 1) * 1000
 
-
     # print(I1_th2)
 
 
 if __name__ == '__main__':
     pass
-
-    formula = 'C43H88O3'
-    adduct = '[M+H2]2+'
-
-    iso_pattern = IsotopePattern.from_formula(formula, adduct, mass_resolution=40_000)
-    iso_pattern.plot()
-    # ms1_measured = PeakList(
-    #     mzs=[690.57093, 691.57305, 692.57612],
-    #     intensities=[137821, 64095, 28280]
-    # )
-    #
-    # res = predict_deltas_for_ms1(ms1_measured, formula='C39H79NO6S', adduct_type='[M+H]+', atoms_to_fit='CS',
-    #                              plts=True)
-    #
-    # print(res)

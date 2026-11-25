@@ -1,7 +1,7 @@
 from typing import Iterable
 
 from rdkit import Chem
-from rdkit.Chem import Mol, Atom, RWMol
+from rdkit.Chem import Mol, Atom
 import logging
 
 logger = logging.getLogger(__name__)

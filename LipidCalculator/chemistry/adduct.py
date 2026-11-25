@@ -5,7 +5,6 @@ import re
 from typing import Iterable, Self
 
 from LipidCalculator.chemistry.composition import Composition, hill_formula
-from LipidCalculator.chemistry.constants import m_e
 
 
 def _split_adduct_and_charge(ipt: str) -> tuple[str, str]:
