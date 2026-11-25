@@ -1,4 +1,6 @@
 """GUI for converting between formulas, neutral masses and adduct m/z values."""
+# noinspection PyUnresolvedReferences
+import LipidCalculator.gui._gui_log  # noqa: F401  (must stay first)
 import tkinter as tk
 from tkinter import ttk
 

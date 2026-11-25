@@ -1,4 +1,6 @@
 """GUI for predicting isotope patterns and comparing them with measured ones."""
+# noinspection PyUnresolvedReferences
+import LipidCalculator.gui._gui_log  # noqa: F401  (must stay first)
 import re
 import tkinter as tk
 from tkinter import ttk

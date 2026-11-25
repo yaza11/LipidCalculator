@@ -1,4 +1,6 @@
 """Main window combining all LipidCalculator GUI modules in one notebook."""
+# noinspection PyUnresolvedReferences
+import LipidCalculator.gui._gui_log  # noqa: F401  (must stay first)
 import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import Callable

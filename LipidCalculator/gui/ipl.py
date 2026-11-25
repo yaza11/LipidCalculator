@@ -1,4 +1,6 @@
 """GUI for constructing intact polar lipids (IPLs) from head groups, cores and chains."""
+# noinspection PyUnresolvedReferences
+import LipidCalculator.gui._gui_log  # noqa: F401  (must stay first)
 import re
 import warnings
 import tkinter as tk

@@ -1,4 +1,6 @@
 """GUI for generating candidate sum formulas for an observed m/z."""
+# noinspection PyUnresolvedReferences
+import LipidCalculator.gui._gui_log  # noqa: F401  (must stay first)
 import tkinter as tk
 from tkinter import ttk
 
