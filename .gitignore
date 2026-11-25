@@ -6,6 +6,7 @@
 __pycache__/
 
 dists/
+dist/
 build/
 LipidCalculator.egg-info/
 

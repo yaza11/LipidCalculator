@@ -1,0 +1,41 @@
+License of data files derived from third-party libraries
+=========================================================
+
+The code of LipidCalculator is licensed under the MIT License (LICENSE in the root of the repository). It does NOT
+cover the following two files in this folder, which are derived from third-party libraries:
+
+    archlips_cores.json
+    attested_combinations.json.gz
+
+These two files are licensed under the Creative Commons Attribution-NonCommercial 4.0 International License
+(CC BY-NC 4.0, https://creativecommons.org/licenses/by-nc/4.0/): you may share and adapt them for non-commercial
+purposes, giving appropriate credit to the sources below. The other files in this folder are under the MIT License.
+
+
+Sources and changes
+-------------------
+
+archlips_cores.json
+    Source: ArchLips spectral library (Archlips_Full_spectral_library.msp), Yao W., Zheng F. et al., "Repository of
+    the ArchLips Spectral libraries for High-Throughput Identification of Archaeal Lipids", Zenodo,
+    https://doi.org/10.5281/zenodo.16040382, licensed under CC BY-NC 4.0.
+    Changes: only the core lipids (without head groups) are kept, under their ArchLips names, with their structures
+    converted to LipidCalculator core specifications (SMILES where that is not possible). Spectra are not included.
+    Reference: Zheng F. et al., "A comprehensive database for high-throughput identification of archaeal lipids
+    using high-resolution mass spectrometry", Nat. Commun. (2025), https://doi.org/10.1038/s41467-025-67286-3.
+
+attested_combinations.json.gz
+    The combinations of lipid building blocks (core, head groups, chain sum compositions, modifications) that the
+    entries of the following libraries correspond to, with the names of the libraries that contain them. Spectra,
+    structures and other data of the entries are not included.
+    - ArchLips spectral library (see above), CC BY-NC 4.0.
+    - LIPID MAPS Structure Database (LMSD), https://www.lipidmaps.org, licensed under CC BY 4.0
+      (https://creativecommons.org/licenses/by/4.0/).
+      Sud M. et al., "LMSD: LIPID MAPS structure database", Nucleic Acids Res. 35 (2007), D527-D532,
+      https://doi.org/10.1093/nar/gkl838;
+      Conroy M.J. et al., "LIPID MAPS: update to databases and tools for the lipidomics community", Nucleic Acids
+      Res. (2023), https://doi.org/10.1093/nar/gkad896.
+    - MS-DIAL lipidomics in silico library and MSMS-Public spectral library, https://systemsomicslab.github.io/compms/,
+      licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+      Tsugawa H. et al., "A lipidome atlas in MS-DIAL 4", Nat. Biotechnol. 38 (2020), 1159-1163,
+      https://doi.org/10.1038/s41587-020-0531-2.

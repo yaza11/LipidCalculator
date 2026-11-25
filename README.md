@@ -11,7 +11,7 @@ pip install git+https://github.com/yaza11/LipidCalculator.git
 ```
 
 Requires Python ≥ 3.11. The main dependencies (RDKit, NumPy, SciPy, pandas, IsoSpecPy, pygoslin, ...) are installed
-automatically; see [requirements.txt](requirements.txt) for the pinned versions. Some features need extras:
+automatically. Some features need extras:
 
 - the reference library of the atlas (`databases/atlas.py`) uses
   [msIO](https://github.com/yaza11/msIO): `pip install git+https://github.com/yaza11/msIO.git`
@@ -170,7 +170,15 @@ Layers from bottom to top: chemistry ← structures ← nomenclature ← databas
 
 Tests are in `tests/` (`pytest`), one-off scripts in `scripts/`, removed code in `attic/`.
 
-## Data sources
+## Data sources and license
 
-ArchLips core structures are from Zheng et al., *Nat. Commun.* 2025 (doi:10.1038/s41467-025-67286-3). LIPID MAPS data
-(CC BY 4.0) is not redistributed; download the LMSD yourself.
+The code is licensed under the [MIT License](LICENSE). Two data files derived from third-party libraries are licensed
+under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (non-commercial use only), see
+[structures/data/NOTICE.txt](LipidCalculator/structures/data/NOTICE.txt) for sources and attribution:
+
+- `structures/data/archlips_cores.json`: the ArchLips core structures, from the ArchLips spectral library
+  (Zenodo, doi:10.5281/zenodo.16040382, CC BY-NC 4.0; Zheng et al., *Nat. Commun.* 2025, doi:10.1038/s41467-025-67286-3)
+- `structures/data/attested_combinations.json.gz`: the building-block combinations found in ArchLips, the LIPID MAPS
+  Structure Database (CC BY 4.0) and the MS-DIAL libraries (CC BY 4.0)
+
+The LMSD itself is not redistributed; download it yourself for LIPID MAPS annotations.

@@ -17,7 +17,7 @@ CONVENTIONS
   other steps must still form an attested combination, e.g. relax={'chains'}: attested core, head groups and
   modifications with all chains the rules allow
 - the attested paths are stored in attested_combinations.json.gz (written by build from the reference library and
-  LMSD, they are not part of the repository if the sources are not available)
+  LMSD), licensed under CC BY-NC 4.0 unlike the code (see data/NOTICE.txt)
 
     attestation = Attestation.load()
     strict = AttestedRules(Rules.load(), attestation, sources={'LMSD', 'MSMS-Public'})
@@ -169,6 +169,10 @@ class Attestation:
 
     @classmethod
     def load(cls, path: str = ATTESTATION_FILE) -> 'Attestation':
+        if not os.path.exists(path):
+            raise FileNotFoundError(f'{path} not found, build it from your copies of the reference library and LMSD '
+                                    f'with: python -m LipidCalculator.structures.attestation --library lib.sqlite '
+                                    f'--lmsd LMSD.sdf')
         with gzip.open(path, 'rt', encoding='utf-8') as f:
             data = json.load(f)
         return cls({_from_json(item[:4]): frozenset(item[4]) for item in data['paths']}, data.get('chain_mode'),

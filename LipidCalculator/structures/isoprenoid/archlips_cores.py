@@ -8,7 +8,9 @@ from isoprene units with the positions of their modifications (isoprenoid/cores.
 GDGT(40:0(cp7)_40:0(cp7'))), structures that cannot be described like this as SMILES. They can be used as core pieces:
 head groups bond to the free primary OH groups, those of the polyols first, then those at chain ends.
 
-The table is created from the ArchLips spectral library (msp) with scripts/import_archlips_cores.py.
+The table is created from the ArchLips spectral library (msp, Zenodo doi:10.5281/zenodo.16040382) with
+scripts/import_archlips_cores.py. Like its source it is licensed under CC BY-NC 4.0, unlike the code (see
+structures/data/NOTICE.txt).
 """
 import json
 import os

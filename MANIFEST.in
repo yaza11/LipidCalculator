@@ -1,5 +1,8 @@
 recursive-include LipidCalculator *.txt
 recursive-include LipidCalculator *.csv
 recursive-include LipidCalculator *.json
-recursive-include LipidCalculator *.html
-recursive-include LipidCalculator *.gz
+recursive-include LipidCalculator/explorer/templates *.html
+include LipidCalculator/structures/data/attested_combinations.json.gz
+
+# not shipped: explorer/lipid_building_blocks.html, the generated explorer page (linked from the README)
+# license of the data derived from third-party libraries: LipidCalculator/structures/data/NOTICE.txt
