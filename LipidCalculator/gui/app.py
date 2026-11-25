@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import Callable
 
+from LipidCalculator._version import __version__
 from LipidCalculator.gui.adduct import AdductCalculatorFrame
 from LipidCalculator.gui.formula import FormulaGeneratorFrame
 from LipidCalculator.gui.ipl import IPLBuilderFrame
@@ -12,7 +13,7 @@ from LipidCalculator.gui.isotope import IsotopePatternFrame
 class LipidCalculatorApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('LipidCalculator')
+        self.title(f'LipidCalculator {__version__}')
         self.geometry('1250x800')
         self.minsize(900, 600)
 

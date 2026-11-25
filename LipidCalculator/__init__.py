@@ -7,6 +7,7 @@ Entry points:
 - Lipid: lipids from names in any convention or from their pieces, e.g. Lipid.parse('PC 16:0_18:1'),
   Lipid.parse('PE DAG C16:0 C18:1'), with structure, composition, names and ions (loaded on first use)
 """
+from LipidCalculator._version import __version__
 from LipidCalculator.chemistry.adduct import Adduct, ion_table
 from LipidCalculator.chemistry.composition import Composition, parse_expression
 from LipidCalculator.chemistry.composition import Composition as CompoundDict
