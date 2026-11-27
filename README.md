@@ -86,6 +86,21 @@ python -m LipidCalculator.gui    # equivalent
 The tkinter app combines the IPL builder, adduct calculator, formula generator and isotope-pattern tool in tabs. Single
 tools can be started on their own, e.g. `python -m LipidCalculator.gui.isotope`.
 
+The IPL builder has three tabs:
+- **Build IPL**: assemble a lipid step by step (core, head groups, chains, modifications), each step listing what is
+  allowed next. Three modes:
+  - *unconstrained*: any building blocks that fit together, e.g. chains of any length (`70:3;O`, or per site
+    `18:1;(2OH)`), tetraether ring patterns as spec (`40:0_40:0(2cp)`), modifications of isoprenoid cores as far as
+    they fit; the lists are suggestions, other values can be typed
+    ([structures/unconstrained.py](LipidCalculator/structures/unconstrained.py))
+  - *assembly rules* (`assembly_rules.json`, chains as sum composition or per site), with the number of lipids below
+    each choice
+  - *attested* combinations (strict, by source), optionally relaxed (head groups, chains or modifications from the
+    rules), see [structures/attestation.py](LipidCalculator/structures/attestation.py)
+- **Isoprenoid blocks**: isoprenoid cores from isoprene units
+- **Batch / target list**: tables with formulas, m/z values and SMILES, from ranges of building blocks or for all
+  lipids below the chosen steps of the Build tab's tree, with the sources that attest each combination
+
 ## Lipid nomenclature
 
 Lipids are defined by their building blocks; names are only attached to them. Any of the following conventions can be

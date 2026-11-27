@@ -1,11 +1,15 @@
-"""GUI for constructing intact polar lipids (IPLs) from head groups, cores and chains."""
+"""GUI for constructing intact polar lipids (IPLs): step by step from head groups, cores, chains and modifications
+without constraints or along the assembly rules or attested combinations, isoprenoid cores from isoprene units, and
+batches (target lists)."""
 # noinspection PyUnresolvedReferences
 import LipidCalculator.gui._gui_log  # noqa: F401  (must stay first)
 import re
+import threading
 import warnings
 import tkinter as tk
-from itertools import product
+from itertools import islice, product
 from tkinter import ttk, filedialog, messagebox
+from typing import Callable, Iterator
 
 import pandas as pd
 from PIL import ImageTk
@@ -14,32 +18,33 @@ from rdkit.Chem import Mol, rdMolDescriptors
 from rdkit.Chem.Descriptors import ExactMolWt
 
 from LipidCalculator import Adduct
-from LipidCalculator.structures.build import build_lipid, n_head_sites, piece_mass, smiles_of
+from LipidCalculator.structures.build import build_lipid, piece_mass, smiles_of
 from LipidCalculator.structures.isoprenoid.cores import (
     CORE_TYPES, DEFAULT_CARBONS, ISOPRENE_CARBONS, IsoprenoidChain, format_isoprenoid_spec, is_isoprenoid_spec
 )
 from LipidCalculator.structures.pieces import (
-    PIECES_TABLE, CORE_GROUPS, CORE_CLASS_NAMES, CHAINS_IN_ISOPRENE_UNITS, ABBREVIATIONS, core_class, takes_chains
+    PIECES_TABLE, CORE_GROUPS, CORE_CLASS_NAMES, ABBREVIATIONS, core_class, takes_chains
 )
 from LipidCalculator.drawing.depiction import DepictionOptions, draw as draw_lipid
 from LipidCalculator.chemistry.mol_utils import mol_from_str
 from LipidCalculator.structures.isoprenoid.archlips_cores import (
-    TETRAETHER_FAMILIES, is_archlips_core, tetraether_isomers, tetraether_of, tetraether_piece, tetraether_rings
+    TETRAETHER_FAMILIES, is_archlips_core, tetraether_of, tetraether_piece
 )
 from LipidCalculator.structures.lipid import Lipid
-from LipidCalculator.structures.chains import CHAIN_PATTERN
 from LipidCalculator.structures.series import ipl_series
 from LipidCalculator.nomenclature.conventions.lipidcalculator import ipl_name
 from LipidCalculator.gui.common import (
     PAD, ADDUCTS, ResultTable, SearchCombobox, SendTargets, add_labeled, hill_formula, run_in_thread, send_buttons,
     show_error
 )
-from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, max_core_modifications, \
-    takes_core_double_bonds
+from LipidCalculator.gui.assembly import AssemblyStepper, attested_by, complete_below, is_complete, \
+    modifications_label
+from LipidCalculator.structures.assembly import Assembly, AssemblyRules
+from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, takes_core_double_bonds
 from LipidCalculator.structures.placeholders import remove_placeholder_atoms
 
 NO_HEAD: str = '(none)'
-# structures that can be drawn in the single IPL tab
+# structures that can be drawn in the build tab
 VIEWS: list[str] = ['Molecule', 'Head group', 'Head group 2', 'Core']
 SEP: str = ' – '
 DEFAULT_BATCH_ADDUCTS: list[str] = ['[M+H]+', '[M+NH4]+', '[M+Na]+']
@@ -111,18 +116,6 @@ def _show(widget: tk.Widget, visible: bool) -> None:
 
 def _visible(widget: tk.Widget) -> bool:
     return getattr(widget, 'visible', True)
-
-
-def parse_chains(chains: str) -> list[str]:
-    """'16:0_18:1' or '18:1/16:0;(2OH)' --> ['C16:0', 'C18:1'] or ['C18:1', 'C16:0;(2OH)'], empty --> [] (the chains
-    are kept as written, Chain.from_lipidmaps would normalize them, e.g. ;O;O to ;2O)"""
-    out = []
-    for chain in re.split(r'[_/]', chains.strip()) if chains.strip() else []:
-        if re.fullmatch('C?' + CHAIN_PATTERN, chain.strip()) is None:
-            raise ValueError(f'chain "{chain}" must have the form 34:1 (carbon atoms:double bonds), optionally '
-                             f'with hydroxyl groups like 16:0;(2OH) or 24:0;O')
-        out.append('C' + chain.strip().removeprefix('C'))
-    return out
 
 
 # SIMPLIFY (not done, would change results): Lipid(heads, core, chains, core_*).mol() builds with sort_chains=False and
@@ -258,7 +251,7 @@ class _StructureFrame(ttk.Frame):
         ttk.Button(btns, text='Save MOL…', command=self._save_mol).pack(side='left')
 
     def _build_output(self, send_targets: SendTargets | None) -> None:
-        right = ttk.PanedWindow(self, orient='vertical')
+        right = self.output_pane = ttk.PanedWindow(self, orient='vertical')
         right.grid(row=0, column=1, sticky='nsew')
         plot = ttk.Frame(right)
         toolbar = ttk.Frame(plot)
@@ -352,256 +345,142 @@ class _StructureFrame(ttk.Frame):
             Chem.MolToMolFile(self.mol, path)
 
 
-class SingleIPLFrame(_StructureFrame):
-    """Build one IPL and show its structure, formula and adduct m/z values."""
+class AssemblyFrame(_StructureFrame):
+    """Build a lipid step by step (core, head groups, chains, modifications): without constraints (any building blocks
+    that fit), along the assembly rules or the attested combinations (strict or relaxed), see gui/assembly.py. Until
+    the lipid is complete, the first lipid below the chosen steps is shown as an example. The molecule or one of its
+    building blocks (with or without placeholders) is drawn."""
 
     def __init__(self, master, send_targets: SendTargets = None, **kwargs):
         super().__init__(master, **kwargs)
-        self.head_var = tk.StringVar(self, value=NO_HEAD)
-        self.core_class_var = tk.StringVar(self, value=core_class(abbreviation(DEFAULT_CORE_LABEL)))
-        self.core_var = tk.StringVar(self, value=DEFAULT_CORE_LABEL)
-        self.chains_var = tk.StringVar(self, value='34:1')
-        self.head2_var = tk.StringVar(self, value=NO_HEAD)
-        self.core_chains_var = tk.StringVar(self, value='')
-        self.core_chains_hint_var = tk.StringVar(self, value='')
-        self.core_db_var = tk.IntVar(self, value=0)
-        self.core_oh_var = tk.IntVar(self, value=0)
-        self.core_me_var = tk.IntVar(self, value=0)
-        # number of rings and regioisomer of tetraether cores
-        self.rings_var = tk.StringVar(self, value='')
-        self.isomer_var = tk.StringVar(self, value='')
-        self._tetraether_family: str | None = None
-        # drawn structure: the molecule or one of its building blocks
+        # called with the state of the stepper (settings and steps) to generate all lipids below in the batch tab
+        self.send_to_batch: Callable[[dict], None] | None = None
+        self._job = 0
+        self.lipid: Lipid | None = None  # the lipid shown (complete or example)
         self.view_var = tk.StringVar(self, value=VIEWS[0])
         self.placeholders_var = tk.BooleanVar(self, value=True)
-        self.split_var = tk.BooleanVar(self, value=True)
-        self.sort_var = tk.BooleanVar(self, value=True)
-        # core whose fields are shown (a new core resets them)
-        self._state_core: str | None = None
         self._build(send_targets)
-        self._init_auto_build([self.head_var, self.head2_var, self.core_var, self.chains_var, self.core_chains_var,
-                               self.core_db_var, self.core_oh_var, self.core_me_var, self.isomer_var, self.split_var,
-                               self.sort_var])
 
     def _build(self, send_targets: SendTargets | None) -> None:
         left = ttk.Frame(self)
         left.grid(row=0, column=0, sticky='nsw', padx=(0, PAD * 2))
-
-        inputs = ttk.LabelFrame(left, text='Building blocks', padding=PAD)
-        inputs.pack(fill='x')
-        # cores are chosen by class (lipid cores, sterols, quinones, carotenoids), sorted by mass
-        class_cb = _labeled(inputs, 0, 'Core class', ttk.Combobox(inputs, textvariable=self.core_class_var,
-                                                                  values=list(CORE_CLASSES), state='readonly', width=34))
-        class_cb.bind('<<ComboboxSelected>>', lambda _: self._set_core_class())
-        self.core_cb = _labeled(inputs, 1, 'Core', SearchCombobox(inputs, textvariable=self.core_var,
-                                                                  values=CORE_CLASSES[self.core_class_var.get()],
-                                                                  width=34))
-        # typing shows the matching entries, head groups are shown if the core has attachment points for them
-        self.head_cbs: list[SearchCombobox] = [
-            _labeled(inputs, row, label, SearchCombobox(inputs, textvariable=var, values=HEAD_LABELS, width=34))
-            for row, (label, var) in enumerate([('Head group', self.head_var), ('Head group 2', self.head2_var)], 2)
-        ]
-        self.core_chains_entry = _labeled(inputs, 4, 'Isoprenoid chains',
-                                          ttk.Entry(inputs, textvariable=self.core_chains_var))
-        self.core_chains_hint = ttk.Label(inputs, textvariable=self.core_chains_hint_var, foreground='gray',
-                                          justify='left', wraplength=320)
-        self.core_chains_hint.grid(row=5, column=0, columnspan=2, sticky='w', padx=PAD)
-        # modifications of the isoprenoid chains of the core, placed by rules (see isoprenoid/cores.py)
-        modifications = ttk.Frame(inputs)
-        modifications.grid(row=6, column=0, columnspan=2, sticky='w')
-        self.rings_cb = _labeled(modifications, 0, 'Rings',
-                                 ttk.Combobox(modifications, textvariable=self.rings_var, state='readonly', width=5))
-        self.isomer_cb = _labeled(modifications, 0, 'Isomer', column=2,
-                                  widget=ttk.Combobox(modifications, textvariable=self.isomer_var, state='readonly',
-                                                      width=14))
-        self.isomer_cb.grid_configure(columnspan=3, sticky='w')
-        self.rings_cb.bind('<<ComboboxSelected>>', lambda _: self._update_isomers())
-        self.core_db_entry = _labeled(modifications, 1, 'Double bonds',
-                                      ttk.Spinbox(modifications, from_=0, to=8, textvariable=self.core_db_var, width=4))
-        self.core_oh_entry = _labeled(modifications, 1, 'OH', column=2,
-                                      widget=ttk.Spinbox(modifications, from_=0, to=4, textvariable=self.core_oh_var,
-                                                         width=4))
-        self.core_me_entry = _labeled(modifications, 1, 'Me', column=4,
-                                      widget=ttk.Spinbox(modifications, from_=0, to=4, textvariable=self.core_me_var,
-                                                         width=4))
-        self.modifications_hint = ttk.Label(
-            inputs, foreground='gray', justify='left', wraplength=320,
-            text='Double bonds Δ2, Δ6, ... of the biphytanyl chains, hydroxyl groups at C3 (sn-2 chains first), '
-                 'additional methyl groups at C13 of the biphytanyl chains. Regioisomers of the ArchLips library.')
-        self.modifications_hint.grid(row=7, column=0, columnspan=2, sticky='w', padx=PAD)
-        self.chains_entry = _labeled(inputs, 8, 'Chains (C:DB)', ttk.Entry(inputs, textvariable=self.chains_var))
-        self.chains_hint = ttk.Label(
-            inputs, foreground='gray', justify='left', wraplength=320,
-            text='Chains separated by _ or /, e.g. 16:0_18:1 or 18:1/16:0;(2OH) (hydroxyl groups: ;(2OH), ;O). '
-                 'Chain lengths include the C atoms of the core. A single total composition (e.g. 34:1) is split '
-                 'between two chains. Chains go to the core first, then to head groups with chains (e.g. Acyl for '
-                 'TG). Head group 2 is bonded to the second attachment point of the core (other glycerol of '
-                 'tetraethers, 3-OH of ceramides).')
-        self.chains_hint.grid(row=9, column=0, columnspan=2, sticky='w', padx=PAD)
-
-        opts = ttk.LabelFrame(left, text='Options', padding=PAD)
-        opts.pack(fill='x', pady=PAD)
-        # options of the chains, shown together with the chains field
-        self.chain_options_frame = ttk.Frame(opts)
-        self.chain_options_frame.pack(anchor='w')
-        self.chain_options: list[ttk.Checkbutton] = [
-            ttk.Checkbutton(self.chain_options_frame, text='Split single chain into two', variable=self.split_var),
-            ttk.Checkbutton(self.chain_options_frame, text='Longest chain first', variable=self.sort_var),
-        ]
-        for check in self.chain_options:
-            check.pack(anchor='w')
-        draw = self.draw_frame = ttk.Frame(opts)
-        draw.pack(anchor='w', pady=(PAD, 0))
-        ttk.Label(draw, text='Draw').pack(side='left')
-        view_cb = ttk.Combobox(draw, textvariable=self.view_var, values=VIEWS, state='readonly', width=13)
+        # on_change is set once the output widgets exist
+        self.stepper = AssemblyStepper(left, model='unconstrained')
+        self.stepper.pack(fill='x')
+        row = ttk.Frame(left)
+        row.pack(fill='x', pady=PAD)
+        ttk.Label(row, text='Draw').pack(side='left')
+        view_cb = ttk.Combobox(row, textvariable=self.view_var, values=VIEWS, state='readonly', width=13)
         view_cb.pack(side='left', padx=PAD)
         view_cb.bind('<<ComboboxSelected>>', lambda _: self._draw())
-        ttk.Checkbutton(draw, text='Placeholders', variable=self.placeholders_var,
+        ttk.Checkbutton(row, text='Placeholders', variable=self.placeholders_var,
                         command=self._draw).pack(side='left')
+        ttk.Button(row, text='All below in batch →', command=self._send_to_batch).pack(side='right')
         self._build_status(left)
         self._build_properties(left)
         self._build_output(send_targets)
-
-    def _auto_build(self) -> None:
-        self._pending_build = None
-        # a new core resets its fields (number of rings, modifications, ...), which schedules another build
-        self._update_chain_state(keep_values=abbreviation(self.core_var.get()) == self._state_core)
-        self._cancel_build()
-        self.build()
-
-    def _set_core_class(self) -> None:
-        """Show the cores of the selected class, the first one is selected"""
-        labels = CORE_CLASSES[self.core_class_var.get()]
-        self.core_cb.configure(values=labels)
-        if self.core_var.get() not in labels:
-            self.core_var.set(DEFAULT_CORE_LABEL if DEFAULT_CORE_LABEL in labels else labels[0])
-
-    def _update_chain_state(self, keep_values: bool = False) -> None:
-        """Show the fields that apply to the selected building blocks (keep_values: only the chains depend on the
-        head groups, otherwise the fields of a new core are reset)"""
-        core = abbreviation(self.core_var.get())
-        heads = [abbreviation(var.get()) if _visible(cb) else None
-                 for var, cb in zip((self.head_var, self.head2_var), self.head_cbs)]
-        takes = any(p and takes_chains(p) for p in [core, *heads])
-        _show(self.chains_entry, takes)
-        self.chains_hint.grid() if takes else self.chains_hint.grid_remove()
-        if takes:
-            self.chain_options_frame.pack(anchor='w', before=self.draw_frame)
-        else:
-            self.chain_options_frame.pack_forget()
-        if keep_values:
-            return
-        self._state_core = core
-        # tetraethers are selected by family (or a piece of a family), the number of rings and the isomer
-        if core in TETRAETHER_FAMILIES:
-            tetraether = (core, '0' if '0' in tetraether_rings(core) else tetraether_rings(core)[0])
-        else:
-            tetraether = tetraether_of(core) if core in ABBREVIATIONS else None
-        self._tetraether_family = tetraether[0] if tetraether else None
-        self.rings_cb.configure(values=tetraether_rings(tetraether[0]) if tetraether else [])
-        self.rings_var.set(tetraether[1] if tetraether else '')
-        _show(self.rings_cb, bool(tetraether))
-        self._update_isomers()
-        core = self._core()
-        known = core in ABBREVIATIONS or is_archlips_core(core)
-        # head groups that the core can take
-        n_heads = n_head_sites(core) if known else 0
-        for k, head_cb in enumerate(self.head_cbs):
-            _show(head_cb, k < n_heads)
-        _show(self.core_db_entry, known and takes_core_double_bonds(core))
-        self.core_db_var.set(0)
-        for entry, var, kind in ((self.core_oh_entry, self.core_oh_var, 'hydroxy'),
-                                 (self.core_me_entry, self.core_me_var, 'methyls')):
-            n = max_core_modifications(core, kind) if known else 0
-            entry.configure(to=max(n, 1))
-            _show(entry, bool(n))
-            var.set(0)
-        any_modification = any(_visible(w) for w in (self.rings_cb, self.core_db_entry, self.core_oh_entry,
-                                                      self.core_me_entry))
-        self.modifications_hint.grid() if any_modification else self.modifications_hint.grid_remove()
-        chains = default_isoprenoid_chains(core) if known else ''
-        self.core_chains_var.set(chains)
-        _show(self.core_chains_entry, bool(chains))
-        self.core_chains_hint.grid() if chains else self.core_chains_hint.grid_remove()
-        # head groups may have changed the chains field
-        self._update_chain_state(keep_values=True)
-        if not chains:
-            self.core_chains_hint_var.set('')
-        elif core in CHAINS_IN_ISOPRENE_UNITS:
-            self.core_chains_hint_var.set('Side chain as isoprene units:double bonds, e.g. 7:7')
-        else:
-            self.core_chains_hint_var.set('Per chain C atoms:double bonds (+ (OH)/(Me) to identify modified '
-                                          'chains), e.g. 20:1_25:0. Double bonds start at Δ2, 0:0 removes a '
-                                          'chain.')
-
-    def _draw(self) -> None:
-        """Draw the molecule or the selected building block (with or without its placeholders: Fr for the bonds to
-        head groups, Cs and Rb for chains)"""
-        view = self.view_var.get()
-        if view == VIEWS[0]:
-            if self.mol is None:
-                return
-            mol = self.mol
-        else:
-            piece = {'Head group': abbreviation(self.head_var.get()), 'Head group 2': abbreviation(self.head2_var.get()),
-                     'Core': self._core()}[view]
-            if not piece:
-                self.status_var.set(f'No {view.lower()} selected')
-                return
-            mol = mol_from_str(smiles_of(piece))
-            if not self.placeholders_var.get():
-                mol = remove_placeholder_atoms(mol)
-        self._img = self._render(mol, pieces=view != VIEWS[0])
-        self._show_image()
-
-    def _update_isomers(self) -> None:
-        """Regioisomers of the selected tetraether family and number of rings, the first one is selected"""
-        isomers = tetraether_isomers().get((self._tetraether_family, self.rings_var.get()), []) \
-            if self._tetraether_family else []
-        self.isomer_cb.configure(values=isomers)
-        self.isomer_var.set(isomers[0] if isomers else '')
-        _show(self.isomer_cb, bool(isomers))
-
-    def _core(self) -> str:
-        """Core to build: the selected isomer of tetraethers, otherwise the selected core piece"""
-        core = abbreviation(self.core_var.get())
-        if self._tetraether_family is None:
-            return core
-        if self.isomer_var.get():
-            return self.isomer_var.get()
-        return tetraether_piece(self._tetraether_family, self.rings_var.get()) or core
-
-    def _read_chains(self, core: str) -> list[str]:
-        if not _visible(self.chains_entry):
-            return []
-        return parse_chains(self.chains_var.get())
+        names = ttk.LabelFrame(self.output_pane, text='Names and attestation', padding=PAD)
+        self.names_text = tk.Text(names, height=5, wrap='none', relief='flat',
+                                  background=self.winfo_toplevel().cget('background'))
+        self.names_text.pack(fill='both', expand=True)
+        self.names_text.configure(state='disabled')
+        self.output_pane.add(names, weight=1)
+        self.stepper.on_change = self._on_change
+        self.status_var.set('Choose a core to start.')
 
     def build(self) -> None:
-        # hidden fields do not apply to the core
-        head, head2 = [abbreviation(var.get()) if _visible(cb) else None
-                       for var, cb in zip((self.head_var, self.head2_var), self.head_cbs)]
-        core = self._core()
-        core_chains = (self.core_chains_var.get().strip() or None) if _visible(self.core_chains_entry) else None
-        try:
-            modifications = {key: int(var.get()) if _visible(entry) else 0
-                             for key, var, entry in (('core_double_bonds', self.core_db_var, self.core_db_entry),
-                                                     ('core_hydroxy', self.core_oh_var, self.core_oh_entry),
-                                                     ('core_methyls', self.core_me_var, self.core_me_entry))}
-            chains = self._read_chains(core)
-            mol = build_ipl(head, core, chains, split_chain=self.split_var.get(), sort_chains=self.sort_var.get(),
-                            head2=head2, core_chains=core_chains, **modifications)
-        except Exception as e:
-            self.status_var.set(f'Could not build: {e}')
+        self._on_change(self.stepper.rules, self.stepper.assembly)
+
+    def _set_names(self, lines: list[str]) -> None:
+        self.names_text.configure(state='normal')
+        self.names_text.delete('1.0', 'end')
+        self.names_text.insert('1.0', '\n'.join(lines))
+        self.names_text.configure(state='disabled')
+
+    def _on_change(self, rules: AssemblyRules, a: Assembly) -> None:
+        """Build the complete lipid, or the first lipid below the chosen steps as an example (in the background, the
+        search for a lipid below may take a moment)"""
+        self._job += 1
+        job, complete = self._job, is_complete(rules, a)
+        if a.core is None:
+            self._clear()
+            self.status_var.set('Choose a core to start.')
             return
-        self.status_var.set('')
+        self.status_var.set('' if complete else 'Building an example…')
 
-        # only name the isoprenoid chains if they differ from the core
-        if core_chains == default_isoprenoid_chains(core):
-            core_chains = None
-        self.show_mol(mol, display_name(head, core, chains, head2=head2, core_chains=core_chains, **modifications))
+        def compute():
+            c = next(complete_below(rules, a), None)
+            if c is None:
+                return None
+            lipid = rules.lipid(c)
+            mol = lipid.mol()
+            try:
+                names = lipid.names
+            except Exception as e:
+                names = {'standard': f'(no name: {e})'}
+            return lipid, mol, names, attested_by(lipid)
+
+        def done(result):
+            if job != self._job:
+                return
+            if result is None:
+                self._clear()
+                self.status_var.set('No lipid below these steps (not allowed by the tree).')
+                return
+            lipid, mol, names, sources = result
+            name = names.get('standard') or lipid.name
+            self.lipid = lipid
+            self.show_mol(mol, name if complete else f'e.g. {name}')
+            self._set_names([f'{convention}: {n}' for convention, n in names.items() if convention != 'standard']
+                            + [f'attested by: {sources or "-"}'])
+            self.status_var.set('' if complete else
+                                'Incomplete: the structure is the first lipid below the chosen steps (example).')
+
+        def failed(e):
+            if job == self._job:
+                self.status_var.set(f'Could not build: {e}')
+
+        run_in_thread(self, compute, done, failed)
+
+    def _draw(self) -> None:
+        """Draw the molecule or the selected building block of the lipid shown (with or without its placeholders: Fr
+        for the bonds to head groups, Cs and Rb for chains)"""
+        view = self.view_var.get()
+        if view == VIEWS[0] or self.lipid is None:
+            super()._draw()
+            return
+        heads = self.lipid.heads
+        piece = {'Head group': heads[0] if heads else None, 'Head group 2': heads[1] if len(heads) > 1 else None,
+                 'Core': self.lipid.core}[view]
+        if not piece:
+            self.status_var.set(f'No {view.lower()} in this lipid')
+            return
+        try:
+            mol = mol_from_str(smiles_of(piece))
+        except Exception as e:
+            self.status_var.set(f'Cannot draw {piece}: {e}')
+            return
+        if not self.placeholders_var.get():
+            mol = remove_placeholder_atoms(mol)
+        self._img = self._render(mol, pieces=True)
+        self._show_image()
+
+    def _clear(self) -> None:
+        """No structure shown"""
+        self.lipid = None
+        self.mol, self._img = None, None
+        for var in (self.name_var, self.formula_var, self.mass_var, self.smiles_var):
+            var.set('')
+        self.canvas.delete('all')
+        self.table.set_rows([])
+        self._set_names([])
+
+    def _send_to_batch(self) -> None:
+        if self.send_to_batch is not None:
+            self.send_to_batch(self.stepper.state())
 
 
-BLOCK_CORE_TYPE_LABELS: list[str] = [f'{core_type}{SEP}{t.description}' for core_type, t in CORE_TYPES.items()]
+BLOCK_CORE_TYPE_LABELS: list[str] =[f'{core_type}{SEP}{t.description}' for core_type, t in CORE_TYPES.items()]
 MAX_BLOCK_CHAINS: int = max(len(t.chains) for t in CORE_TYPES.values())
 # label, attribute of IsoprenoidChain, default, maximum
 BLOCK_CHAIN_FIELDS: list[tuple[str, str, int, int]] = [
@@ -721,11 +600,19 @@ class IsoprenoidBlocksFrame(_StructureFrame):
         self.show_mol(mol, display_name(heads[0], core, [], head2=heads[1]))
 
 
+BATCH_INPUTS: dict[str, str] = {'ranges': 'Building block ranges', 'tree': 'Assembly tree (rules or attested)'}
+LARGE_BATCH: int = 20_000
+
+
 class BatchIPLFrame(ttk.Frame):
-    """Generate tables of IPLs for ranges of chain compositions (e.g. target lists)."""
+    """Generate tables of IPLs (e.g. target lists): for ranges of chain compositions and core modifications, or all
+    lipids below the chosen steps of the assembly tree (assembly rules, strict or relaxed attested combinations)."""
 
     def __init__(self, master, **kwargs):
         super().__init__(master, padding=PAD, **kwargs)
+        self.input_var = tk.StringVar(self, value='ranges')
+        self._cancel: threading.Event | None = None
+        self._progress: dict = {}
         self.c_min_var = tk.StringVar(self, value='30')
         self.c_max_var = tk.StringVar(self, value='38')
         self.db_min_var = tk.StringVar(self, value='0')
@@ -764,12 +651,20 @@ class BatchIPLFrame(ttk.Frame):
     def _build(self) -> None:
         left = ttk.Frame(self)
         left.grid(row=0, column=0, sticky='nsw', padx=(0, PAD * 2))
-        lists = ttk.Frame(left)
+        radios = ttk.Frame(left)
+        radios.grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, PAD))
+        ttk.Label(radios, text='Input').pack(side='left', padx=(0, PAD))
+        for key, label in BATCH_INPUTS.items():
+            ttk.Radiobutton(radios, text=label, value=key, variable=self.input_var,
+                            command=self._show_input).pack(side='left', padx=(0, PAD * 2))
+
+        # input from ranges of building blocks
+        self.ranges_frame = ranges_frame = ttk.Frame(left)
+        lists = self.lists_frame = ttk.Frame(ranges_frame)
         lists.pack(fill='both', expand=True)
         for col, (title, attr, values, selected) in enumerate([
             ('Head groups', 'heads_lb', HEAD_LABELS, [NO_HEAD]),
             ('Cores', 'cores_lb', CORE_CLASSES[self.core_class_var.get()], self._core_selection),
-            ('Adducts', 'adducts_lb', ADDUCTS, DEFAULT_BATCH_ADDUCTS),
         ]):
             lf = ttk.LabelFrame(lists, text=title, padding=PAD)
             lf.grid(row=0, column=col, sticky='nsew', padx=(0, PAD))
@@ -782,7 +677,17 @@ class BatchIPLFrame(ttk.Frame):
         self.cores_lb.bind('<<ListboxSelect>>', lambda _: (self._sync_core_selection(), self._update_sections()))
         lists.rowconfigure(0, weight=1)
 
-        ranges = self.chain_section = ttk.LabelFrame(left, text='Total chain composition', padding=PAD)
+        # input from the assembly tree: all lipids below the chosen steps
+        self.tree_frame = ttk.Frame(left)
+        self.stepper = AssemblyStepper(self.tree_frame)
+        self.stepper.pack(fill='x')
+
+        adducts = ttk.LabelFrame(left, text='Adducts', padding=PAD)
+        adducts.grid(row=1, column=1, sticky='nsew')
+        self.adducts_lb = self._listbox(adducts, ADDUCTS, DEFAULT_BATCH_ADDUCTS)
+        left.rowconfigure(1, weight=1)
+
+        ranges = self.chain_section = ttk.LabelFrame(ranges_frame, text='Total chain composition', padding=PAD)
         ranges.pack(fill='x', pady=PAD)
         for row, (label, v_min, v_max) in enumerate([('Carbon atoms', self.c_min_var, self.c_max_var),
                                                      ('Double bonds', self.db_min_var, self.db_max_var)]):
@@ -794,7 +699,7 @@ class BatchIPLFrame(ttk.Frame):
         ttk.Checkbutton(ranges, text='Even carbon numbers only', variable=self.even_var).grid(
             row=2, column=0, columnspan=2, sticky='w', padx=PAD)
 
-        iso = self.isoprenoid_section = ttk.LabelFrame(left, text='Isoprenoid cores (tetraethers, archaeol)',
+        iso = self.isoprenoid_section = ttk.LabelFrame(ranges_frame, text='Isoprenoid cores (tetraethers, archaeol)',
                                                        padding=PAD)
         iso.pack(fill='x', pady=(0, PAD))
         for row, (label, key) in enumerate([('Rings (crenarchaeol: 5)', 'rings'),
@@ -811,7 +716,8 @@ class BatchIPLFrame(ttk.Frame):
                         variable=self.all_isomers_var).grid(row=6, column=0, columnspan=2, sticky='w', padx=PAD)
 
         self.run_button = ttk.Button(left, text='Generate', command=self.run)
-        self.run_button.pack(fill='x')
+        self.run_button.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(PAD, 0))
+        self._show_input()
 
         self.table = ResultTable(self, ['Name'])
         self.table.grid(row=0, column=1, sticky='nsew')
@@ -845,12 +751,25 @@ class BatchIPLFrame(ttk.Frame):
     def _update_sections(self) -> None:
         """Show the ranges that apply to the selected cores"""
         cores = self._selected_cores()
+        for section in (self.chain_section, self.isoprenoid_section):
+            section.pack_forget()
         for section, visible in ((self.chain_section, any(takes_chains(c) for c in cores)),
                                  (self.isoprenoid_section, any(c in TETRAETHER_FAMILIES or c == 'AR' for c in cores))):
             if visible:
-                section.pack(fill='x', pady=(0, PAD), before=self.run_button)
-            else:
-                section.pack_forget()
+                section.pack(fill='x', pady=(PAD, 0))
+
+    def _show_input(self) -> None:
+        """Show the inputs of the selected kind (ranges of building blocks or steps of the assembly tree)"""
+        tree = self.input_var.get() == 'tree'
+        (self.ranges_frame if tree else self.tree_frame).grid_remove()
+        (self.tree_frame if tree else self.ranges_frame).grid(row=1, column=0, sticky='nsew', padx=(0, PAD))
+
+    def set_tree(self, state: dict) -> None:
+        """Generate from the assembly tree with the settings and steps of a stepper (see AssemblyStepper.state)"""
+        self.input_var.set('tree')
+        self._show_input()
+        self.stepper.set_state(state)
+        self.status_var.set('Steps taken from the Assembly tab, press "Generate" for all lipids below them.')
 
     def _read_inputs(self) -> dict:
         heads = [abbreviation(h) for h in self._selected(self.heads_lb)]
@@ -880,6 +799,17 @@ class BatchIPLFrame(ttk.Frame):
                                                                     ('core_methyls', 'Me')) if combo.get(key))
 
     def run(self) -> None:
+        """Generate the table, or stop a running generation"""
+        if self._cancel is not None:
+            self._cancel.set()
+            return
+        adducts = self._selected(self.adducts_lb)
+        if self.input_var.get() == 'tree':
+            self._run_tree(adducts)
+        else:
+            self._run_ranges(adducts)
+
+    def _run_ranges(self, adduct_names: list[str]) -> None:
         try:
             params = self._read_inputs()
         except Exception as e:
@@ -888,14 +818,11 @@ class BatchIPLFrame(ttk.Frame):
         combos = [combo for head, core in product(params['heads'], params['cores'])
                   for combo in ipl_series(head, core, params['chains'], params['iso'], params['archaeol_carbons'],
                                           params['all_isomers'])]
-        if len(combos) > 20_000 and not messagebox.askyesno(
-                'Large batch', f'This generates {len(combos)} structures and may take a while. Continue?',
-                parent=self.winfo_toplevel()):
+        if len(combos) > LARGE_BATCH and not self._confirm_large(f'{len(combos):,}'):
             return
-        adducts = [Adduct(a) for a in params['adducts']]
+        adducts = [Adduct(name) for name in adduct_names]
 
-        def compute():
-            rows, failed = [], []
+        def rows() -> Iterator[list | str]:
             for combo in combos:
                 head, core, chains = combo['head'], combo['core'], combo['chains']
                 modifications = {key: value for key, value in combo.items() if key not in ('head', 'core', 'chains')}
@@ -903,37 +830,109 @@ class BatchIPLFrame(ttk.Frame):
                 try:
                     mol = build_ipl(head, core, chains, **modifications)
                 except Exception:
-                    failed.append(name)
+                    yield name
                     continue
                 mass = ExactMolWt(mol)
-                rows.append(
-                    [name, head or '', core,
-                     combo.get('core_chains') or '/'.join(chain[1:] for chain in chains),
-                     self._modifications(combo), rdMolDescriptors.CalcMolFormula(mol), f'{mass:.5f}']
-                    + [f'{a.mass_to_mz(mass):.5f}' for a in adducts]
-                    + [Chem.MolToSmiles(mol)]
-                )
-            return rows, failed
+                yield ([name, head or '', core,
+                        combo.get('core_chains') or '/'.join(chain[1:] for chain in chains),
+                        self._modifications(combo), rdMolDescriptors.CalcMolFormula(mol), f'{mass:.5f}']
+                       + [f'{a.mass_to_mz(mass):.5f}' for a in adducts]
+                       + [Chem.MolToSmiles(mol)])
+
+        columns = ['Name', 'Head', 'Core', 'Chains', 'Modifications', 'Formula', 'Mass'] + adduct_names + ['SMILES']
+        widths = {'Name': 150, 'Head': 55, 'Core': 70, 'Chains': 80, 'Modifications': 90, 'Formula': 130,
+                  'SMILES': 300}
+        self._generate(rows, len(combos), columns, widths)
+
+    def _run_tree(self, adduct_names: list[str]) -> None:
+        rules, a = self.stepper.rules, self.stepper.assembly
+        if rules is None or a.core is None and not messagebox.askyesno(
+                'All lipids', 'No step chosen: generate all lipids of the tree?', parent=self.winfo_toplevel()):
+            return
+        adducts = [Adduct(name) for name in adduct_names]
+        description = self.stepper.settings().describe()
+        n = sum(1 for _ in islice(complete_below(rules, a), LARGE_BATCH + 1))
+        if n == 0:
+            show_error(self, 'no lipid below the chosen steps')
+            return
+        if n > LARGE_BATCH and not self._confirm_large(f'more than {LARGE_BATCH:,}'):
+            return
+
+        def rows() -> Iterator[list | str]:
+            for complete in complete_below(rules, a):
+                lipid = rules.lipid(complete)
+                try:
+                    name = lipid.name
+                except Exception:
+                    name = ' '.join(lipid.pieces())
+                try:
+                    mol = lipid.mol()
+                except Exception:
+                    yield name
+                    continue
+                mass = ExactMolWt(mol)
+                chains = '_'.join(chain[1:] for chain in lipid.chains) or lipid.core_chains or ''
+                mods = (lipid.core_double_bonds, lipid.core_hydroxy, lipid.core_methyls)
+                yield ([name, rules.category(complete.core),'/'.join(lipid.heads), lipid.core, chains,
+                        modifications_label(mods) if any(mods) else '', rdMolDescriptors.CalcMolFormula(mol),
+                        f'{mass:.5f}']
+                       + [f'{a.mass_to_mz(mass):.5f}' for a in adducts]
+                       + [attested_by(lipid), Chem.MolToSmiles(mol)])
+
+        columns = ['Name', 'Category', 'Head groups', 'Core', 'Chains', 'Modifications', 'Formula', 'Mass'] \
+            + adduct_names + ['Attested by', 'SMILES']
+        widths = {'Name': 150, 'Category': 90, 'Head groups': 70, 'Core': 70, 'Chains': 80, 'Modifications': 90,
+                  'Formula': 130, 'Attested by': 110, 'SMILES': 300}
+        self._generate(rows, n if n <= LARGE_BATCH else None, columns, widths, f' ({description})')
+
+    def _confirm_large(self, n: str) -> bool:
+        return messagebox.askyesno('Large batch', f'This generates {n} structures and may take a while (it can be '
+                                                  f'stopped). Continue?', parent=self.winfo_toplevel())
+
+    def _generate(self, rows: Callable[[], Iterator[list | str]], total: int | None, columns: list[str],
+                  widths: dict[str, int], note: str = '') -> None:
+        """Build the rows in the background (rows yields a row or the name of a lipid that could not be built), the
+        button stops it (the rows built so far are shown)"""
+        cancel = self._cancel = threading.Event()
+        progress = self._progress = {'n': 0}
+
+        def compute():
+            out, failed = [], []
+            for row in rows():
+                if cancel.is_set():
+                    break
+                (failed if isinstance(row, str) else out).append(row)
+                progress['n'] += 1
+            return out, failed
+
+        def finish():
+            self._cancel = None
+            self.run_button.configure(text='Generate')
 
         def done(result):
-            rows, failed = result
-            self.run_button.state(['!disabled'])
-            columns = ['Name', 'Head', 'Core', 'Chains', 'Modifications', 'Formula', 'Mass'] + params['adducts'] \
-                + ['SMILES']
-            self.table.set_columns(columns, widths={'Name': 150, 'Head': 55, 'Core': 70, 'Chains': 80,
-                                                    'Modifications': 90, 'Formula': 130, 'SMILES': 300})
-            self.table.set_rows(rows)
-            msg = f'Generated {len(rows)} IPLs.'
+            out, failed = result
+            finish()
+            self.table.set_columns(columns, widths=widths)
+            self.table.set_rows(out)
+            msg = f'Generated {len(out):,} IPLs{note}.'
+            if cancel.is_set():
+                msg = 'Stopped. ' + msg
             if failed:
                 msg += f' {len(failed)} combination(s) could not be built, e.g. {", ".join(failed[:3])}.'
             self.status_var.set(msg)
 
         def failed_cb(e):
-            self.run_button.state(['!disabled'])
+            finish()
             show_error(self, e)
 
-        self.run_button.state(['disabled'])
-        self.status_var.set(f'Building {len(combos)} structures…')
+        def show_progress():
+            if self._progress is progress and self._cancel is cancel:
+                of = f' of {total:,}' if total else ''
+                self.status_var.set(f'Building structures… {progress["n"]:,}{of}')
+                self.after(300, show_progress)
+
+        self.run_button.configure(text='Stop')
+        show_progress()
         run_in_thread(self, compute, done, failed_cb)
 
 
@@ -944,12 +943,18 @@ class IPLBuilderFrame(ttk.Frame):
         super().__init__(master, padding=PAD, **kwargs)
         nb = ttk.Notebook(self)
         nb.pack(fill='both', expand=True)
-        self.single = SingleIPLFrame(nb, send_targets=send_targets)
+        self.assembly = AssemblyFrame(nb, send_targets=send_targets)
         self.blocks = IsoprenoidBlocksFrame(nb, send_targets=send_targets)
         self.batch = BatchIPLFrame(nb)
-        nb.add(self.single, text='Single IPL')
+        nb.add(self.assembly, text='Build IPL')
         nb.add(self.blocks, text='Isoprenoid blocks')
         nb.add(self.batch, text='Batch / target list')
+
+        def send_to_batch(state: dict) -> None:
+            nb.select(self.batch)
+            self.batch.set_tree(state)
+
+        self.assembly.send_to_batch = send_to_batch
 
 
 def main():

@@ -288,6 +288,8 @@ class Options:
     rule: str  # the rule in words (shown for the summarized branches)
     values: Callable[[], Iterable] = field(repr=False, compare=False)
     test: Callable[[object], bool] | None = field(default=None, repr=False, compare=False)
+    # value of a text typed by the user (raises ValueError), for steps that allow values beyond those listed
+    parse: Callable[[str], object] | None = field(default=None, repr=False, compare=False)
 
     def __iter__(self) -> Iterator:
         return iter(self.values())

@@ -118,13 +118,17 @@ class SearchCombobox(ttk.Combobox):
     Combobox that can be searched by typing: the matching entries (starting with the text first, then containing it)
     are shown in a list below the field while typing. Up/Down move in the list, Return or a click selects an entry,
     Escape closes the list. Selecting an entry generates <<ComboboxSelected>> like the normal dropdown.
+    free_text: Return keeps the typed text (and generates <<ComboboxSelected>>) unless an entry of the list was chosen
+    with Up/Down, for values beyond the listed ones.
     """
     MAX_ROWS: int = 12
 
-    def __init__(self, master, values: Iterable[str], **kwargs):
+    def __init__(self, master, values: Iterable[str], free_text: bool = False, **kwargs):
         kwargs.pop('state', None)
         super().__init__(master, values=list(values), **kwargs)
         self.all_values: list[str] = list(values)
+        self.free_text = free_text
+        self._navigated = False  # an entry of the list was chosen with Up/Down
         self._popup: tk.Toplevel | None = None
         self._listbox: tk.Listbox | None = None
         self.bind('<KeyRelease>', self._on_key, add='+')
@@ -149,6 +153,7 @@ class SearchCombobox(ttk.Combobox):
         if not (event.char and event.char.isprintable()) and event.keysym not in ('BackSpace', 'Delete'):
             return
         matches = self._matches()
+        self._navigated = False
         self.configure(values=matches or self.all_values)
         self._show(matches)
 
@@ -202,22 +207,28 @@ class SearchCombobox(ttk.Combobox):
         self._listbox.selection_clear(0, 'end')
         self._listbox.selection_set(new)
         self._listbox.see(new)
+        self._navigated = True
         return 'break'
 
     def _on_return(self, _) -> None:
-        if self._visible():
+        if self._visible() and (self._navigated or not self.free_text):
             self._choose_current()
+        elif self.free_text:
+            self._hide()
+            self.event_generate('<<ComboboxSelected>>')
 
     def _choose_current(self) -> None:
         if not self._visible():
             return
         current = self._listbox.curselection()
-        if current:
-            self.set(self._listbox.get(current[0]))
-            self.icursor('end')
-            self.event_generate('<<ComboboxSelected>>')
+        chosen = self._listbox.get(current[0]) if current else None
         self._hide()
         self.focus_set()
+        # the event comes last: its handlers may destroy this widget
+        if chosen is not None:
+            self.set(chosen)
+            self.icursor('end')
+            self.event_generate('<<ComboboxSelected>>')
 
     def _reset(self) -> None:
         self._hide()
