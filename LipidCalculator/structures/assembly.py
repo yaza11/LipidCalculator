@@ -4,8 +4,10 @@ Which pieces can be combined into a lipid, as a tree of partial assemblies and r
 CONVENTIONS
 ===========
 - a lipid is assembled in a fixed order, so every lipid has exactly one path from the root:
-    1. a core: a piece of pieces.json (DAG, CER, MK, carotenoids, ...) or the type of an isoprenoid core (GDGT, AR,
-       BPD, ...; the presets of pieces.json like GDGT0 are its ring patterns, see 3.)
+    1. a core: a piece of pieces.json (DAG, CER, MK, ...) or the type of an isoprenoid core (GDGT, AR, BPD, ...; the
+       presets of pieces.json like GDGT0 are its ring patterns, see 3.) or a core family (steroid, carotenoid: the
+       variants of a structural backbone), followed by one step per site of the backbone (steroid nucleus, side chain,
+       3-O; carotenoid halves) that ends in the core (listed in pieces.json or generated)
     2. its head group sites one by one (in the order of the core, e.g. glycerol 1 before glycerol 2 of GDGTs), END
        leaves the remaining sites free
     3. its chain sites: the sites of the core, then those of the head groups, in one of the modes
@@ -38,11 +40,13 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
 from typing import Callable, Iterable, Iterator
 
+from LipidCalculator.structures.backbones import BACKBONES, CHAIN_BACKBONES
 from LipidCalculator.structures.chains import Chain, max_double_bonds
 from LipidCalculator.structures.isoprenoid.cores import ISOPRENOID_SPEC_RE, CORE_TYPES, \
     format_isoprenoid_spec, format_isoprenoid_chains, parse_isoprenoid_spec, parse_isoprenoid_chains
 from LipidCalculator.structures.pieces import ISOPRENOID_SPECS, CORE_GROUPS, CORE_VARIANTS, HEAD_GROUPS, \
-    PIECES_BY_GROUP, ISOPRENOID_TEMPLATES, pieces_in_groups
+    PIECES_BY_GROUP, ISOPRENOID_TEMPLATES, CORE_FAMILIES, GENERATED_CORES, core_family, core_with_sites, \
+    pieces_in_groups, piece_smiles
 from LipidCalculator.structures.placeholders import chain_placeholders, n_head_attachments
 
 RULES_FILE: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'assembly_rules.json')
@@ -69,6 +73,7 @@ class CoreInfo:
     n_head_sites: int
     chain_sites: tuple[ChainSite, ...]
     presets: tuple[str, ...] = ()  # isoprenoid: pieces of pieces.json of the core type (ring patterns)
+    family: str | None = None  # core family (pieces.CORE_FAMILIES) of the core
 
     @property
     def single_chains(self) -> bool:
@@ -78,8 +83,8 @@ class CoreInfo:
 
 def _piece_sites(name: str, smiles: str) -> tuple[ChainSite, ...]:
     targets = chain_placeholders(smiles)
-    if name in CORE_VARIANTS:
-        sites = [site for site, _ in CORE_VARIANTS[name].sites]
+    if name in CORE_VARIANTS and CORE_VARIANTS[name].backbone in CHAIN_BACKBONES:
+        sites = CORE_VARIANTS[name].chain_site_names()
         return tuple(ChainSite(site, 'sphingoid base' if site == 'base' else 'fatty', t)
                      for site, t in zip(sites, targets))
     return tuple(ChainSite(f'chain {i}' if len(targets) > 1 else 'chain', 'fatty', t)
@@ -88,12 +93,15 @@ def _piece_sites(name: str, smiles: str) -> tuple[ChainSite, ...]:
 
 @lru_cache(maxsize=None)
 def core_infos() -> dict[str, CoreInfo]:
-    """The cores in the order of pieces.json, presets of isoprenoid cores are grouped by their core type"""
+    """The cores in the order of pieces.json (the generated cores of the core families after the listed ones of their
+    group), presets of isoprenoid cores are grouped by their core type"""
     from LipidCalculator.structures.equivalence import core_equivalent
     out: dict[str, CoreInfo] = {}
     presets: dict[str, list[str]] = {}
     for group in CORE_GROUPS:
-        for entry in PIECES_BY_GROUP[group]:
+        generated = [dict(abbreviation=name, SMILES=piece_smiles(name)) for name, variant in GENERATED_CORES.items()
+                     if CORE_FAMILIES[variant.backbone] == group]
+        for entry in PIECES_BY_GROUP[group] + generated:
             name, smiles = entry['abbreviation'], entry['SMILES']
             if core_equivalent(name):  # a head group on another core (e.g. DGTS = TMHS DAG)
                 continue
@@ -112,7 +120,8 @@ def core_infos() -> dict[str, CoreInfo]:
                 out[name] = CoreInfo(name, group, 'template', n_head_attachments(smiles), tuple(
                     ChainSite(kind if n == 1 else f'chain {i}', kind) for i in range(1, n + 1)))
             else:
-                out[name] = CoreInfo(name, group, 'piece', n_head_attachments(smiles), _piece_sites(name, smiles))
+                out[name] = CoreInfo(name, group, 'piece', n_head_attachments(smiles), _piece_sites(name, smiles),
+                                     family=core_family(name))
     for core_type, names in presets.items():
         out[core_type] = replace(out[core_type], presets=tuple(names))
     return out
@@ -273,6 +282,8 @@ class Assembly:
     chains: tuple = ()  # values of the chain steps: one per site (sites), one sum (tuple of chains) or one preset
     chains_closed: bool = False
     modifications: tuple[int, int, int] | None = None  # double bonds, hydroxyl groups, methyl groups
+    family: str | None = None  # core family chosen at the core step (pieces.CORE_FAMILIES)
+    variants: tuple[str, ...] = ()  # variants of the sites of the family chosen so far
 
     @property
     def heads_closed(self) -> bool:
@@ -284,7 +295,7 @@ class Options:
     """What may be added at the next site: explicit values (cores, head groups) or a rule (chains). Iterating expands
     the values, `in` tests a value (with the rule, without expanding if possible)."""
     site: str
-    kind: str  # 'core', 'head', 'sum', 'presets', 'chain', 'modifications'
+    kind: str  # 'core', 'variant', 'head', 'sum', 'presets', 'chain', 'modifications'
     rule: str  # the rule in words (shown for the summarized branches)
     values: Callable[[], Iterable] = field(repr=False, compare=False)
     test: Callable[[object], bool] | None = field(default=None, repr=False, compare=False)
@@ -375,6 +386,52 @@ class AssemblyRules:
     def n_head_sites(self, core: str) -> int:
         return min(len(self.family(core).heads), core_infos()[core].n_head_sites)
 
+    # --- core families ------------------------------------------------------------------------------------------------
+    def _core_candidates(self) -> list[str]:
+        """Cores of the tree (core families: only the listed variants if the rules say so)"""
+        listed_only = {name for name, d in self.data.get('core_families', {}).items() if d.get('variants') == 'listed'}
+        return [c for c in core_infos() if not (c in GENERATED_CORES and core_family(c) in listed_only)]
+
+    @cached_property
+    def _family_members(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for core in self._core_candidates():
+            if (family := core_infos()[core].family) is not None:
+                out.setdefault(family, []).append(core)
+        return out
+
+    def _core_values(self) -> list[str]:
+        """Values of the core step: the cores, the members of a family as the family (at its first member)"""
+        out = []
+        for core in self._core_candidates():
+            family = core_infos()[core].family
+            value = core if family is None else family
+            if value not in out:
+                out.append(value)
+        return out
+
+    def _core_rule(self, n: int) -> str:
+        return f'cores of pieces.json, isoprenoid cores by core type, core families by their sites ({n})'
+
+    def _variant_options(self, a: Assembly) -> Options:
+        """The variants of the next site of the family that lead to a member of the tree"""
+        sites = BACKBONES[a.family].sites
+        site = list(sites)[len(a.variants)]
+        k = len(a.variants)
+        found = set()
+        for core in self._family_members.get(a.family, []):
+            chosen = [v for _, v in CORE_VARIANTS[core].sites]
+            if tuple(chosen[:k]) == a.variants:
+                found.add(chosen[k])
+        values = [v for v in sites[site].variants if v in found]
+        return Options(site, 'variant', f'{site} of the {a.family} ({len(values)})', lambda: values)
+
+    def _start_core(self, core: str, family: str | None = None, variants: tuple[str, ...] = ()) -> Assembly:
+        a = Assembly(core=core, family=family, variants=variants)
+        if self.n_head_sites(core) == 0:
+            a = self._close_heads(a)
+        return a
+
     def chain_sites(self, a: Assembly) -> tuple[ChainSite, ...]:
         """Chain sites of the core, then of the head groups"""
         return core_infos()[a.core].chain_sites + tuple(s for h in a.heads for s in head_chain_sites(h))
@@ -396,10 +453,15 @@ class AssemblyRules:
     def add(self, a: Assembly, options: Options, value) -> Assembly:
         """The assembly with value added at the site of options (closing the phases that are complete)"""
         if options.kind == 'core':
-            a = Assembly(core=value)
-            if self.n_head_sites(value) == 0:
-                a = self._close_heads(a)
-            return a
+            if value in CORE_FAMILIES:
+                return Assembly(family=value)
+            return self._start_core(value)
+        if options.kind == 'variant':
+            variants = a.variants + (value,)
+            sites = BACKBONES[a.family].sites
+            if len(variants) < len(sites):
+                return replace(a, variants=variants)
+            return self._start_core(core_with_sites(a.family, **dict(zip(sites, variants))), a.family, variants)
         if options.kind == 'head':
             if value is END:
                 return self._close_heads(a)
@@ -435,8 +497,10 @@ class AssemblyRules:
     def options(self, a: Assembly) -> Options | None:
         """What may be added next, None if the assembly is complete"""
         if a.core is None:
-            return Options('core', 'core', 'cores of pieces.json, isoprenoid cores by core type',
-                           lambda: list(core_infos()))
+            if a.family is not None:
+                return self._variant_options(a)
+            values = self._core_values()
+            return Options('core', 'core', self._core_rule(len(values)), lambda: values)
         if not a.heads_closed:
             k = len(a.heads)
             allowed = self._allowed_heads(a.core, k)
@@ -575,9 +639,11 @@ class AssemblyRules:
             return paths
         if core in ISOPRENOID_TEMPLATES and lipid.core_chains:
             return [('sites', [core, *heads, *lipid.core_chains.split('_'), mods])]
+        start = core_path(core)
         if lipid.chains:
-            return [('sum', [core, *heads, tuple(lipid.chains), mods]), ('sites', [core, *heads, *lipid.chains, mods])]
-        return [('default', [core, *heads, mods])]
+            return [('sum', [*start, *heads, tuple(lipid.chains), mods]),
+                    ('sites', [*start, *heads, *lipid.chains, mods])]
+        return [('default', [*start, *heads, mods])]
 
     def contains(self, lipid) -> bool:
         """Whether the rules allow the lipid, with its chains as sum composition or per site"""
@@ -597,6 +663,14 @@ class AssemblyRules:
             a = self.add(a, options, value)
         # steps that the rules skip (no chain steps in the default mode, no modifications) must not add anything
         return all(v is END or v == (0, 0, 0) for v in values)
+
+
+def core_path(core: str) -> list[str]:
+    """Values of the core steps of a core: the core, or for a member of a core family the family and its variants"""
+    family = core_family(core)
+    if family is None:
+        return [core]
+    return [family, *(variant for _, variant in CORE_VARIANTS[core].sites)]
 
 
 def isoprenoid_core(core: str) -> tuple[str, str, list] | None:

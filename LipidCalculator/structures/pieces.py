@@ -2,6 +2,11 @@
 Pieces of intact polar lipids (head groups, functional groups, cores, quinones, carotenoids) loaded from
 structures/data/pieces.json, with their abbreviations, groups and SMILES (with placeholder atoms, see
 PLACEHOLDER_ELEMENTS).
+
+Core families: the variants of the structural backbones (steroids, carotenoids, CORE_FAMILIES) are one family each.
+Pieces.json lists some of them; the others are generated (GENERATED_CORES, named by core_names.variant_name) and can
+be used like the listed pieces (ABBREVIATIONS, piece_smiles, ...), but are not in PIECES_BY_GROUP. CORE_ALIASES maps
+the generated names of listed variants to their abbreviation (e.g. SE 27:1 -> CE).
 """
 import os
 import json
@@ -15,7 +20,7 @@ from rdkit import RDLogger
 
 from LipidCalculator.structures.isoprenoid.cores import isoprenoid_spec_smiles, \
     parse_isoprenoid_chains, attach_isoprenoid_chains
-from LipidCalculator.structures.backbones import CoreVariant
+from LipidCalculator.structures.backbones import BACKBONES, CoreVariant
 from LipidCalculator.structures.placeholders import chain_placeholders
 
 
@@ -38,6 +43,12 @@ HEAD_GROUPS: tuple[str, ...] = ('head groups', 'functional groups')
 CORE_GROUPS: tuple[str, ...] = ('core lipids', 'quinones', 'carotenoids')
 # classes of the cores (core_class) for selection lists
 CORE_CLASS_NAMES: tuple[str, ...] = ('Lipid cores', 'Sterols', 'Quinones', 'Carotenoids')
+# families of cores: backbone -> group of pieces.json of its cores
+CORE_FAMILIES: dict[str, str] = {'steroid': 'core lipids', 'carotenoid': 'carotenoids'}
+CORE_FAMILY_LABELS: dict[str, str] = {
+    'steroid': 'Steroids: sterol esters, sterol sulfates, acyl steryl glycosides, bile acids',
+    'carotenoid': 'Carotenoids: two halves (end groups)',
+}
 
 
 PIECES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'pieces.json')
@@ -95,7 +106,41 @@ for name_type, members in PIECES_BY_GROUP.items():
         ABBREVIATIONS.append(struct['abbreviation'])
         GROUPS.append(name_type)
         _entries.append(struct | dict(group=name_type))
+
+# the variants of the core families that pieces.json does not list
+GENERATED_CORES: dict[str, CoreVariant] = {}
+# generated name of a listed variant -> its abbreviation
+CORE_ALIASES: dict[str, str] = {}
+
+
+def _generate_family_cores() -> None:
+    import itertools
+    from LipidCalculator.structures.core_names import variant_name
+    listed = {variant: name for name, variant in CORE_VARIANTS.items()}
+    for backbone, group in CORE_FAMILIES.items():
+        sites = BACKBONES[backbone].sites
+        for combination in itertools.product(*(site.variants for site in sites.values())):
+            chosen = dict(zip(sites, combination))
+            if not BACKBONES[backbone].is_allowed(chosen):
+                continue
+            variant = CoreVariant.from_json(backbone, chosen)
+            name = variant_name(variant)
+            if variant in listed:
+                if name != listed[variant]:
+                    CORE_ALIASES[name] = listed[variant]
+                continue
+            if name in CORE_VARIANTS or name in GENERATED_CORES or name in ABBREVIATIONS:
+                raise ValueError(f'generated name {name} of {variant} is not unique')
+            GENERATED_CORES[name] = variant
+            ABBREVIATIONS.append(name)
+            GROUPS.append(group)
+            _entries.append(dict(abbreviation=name, name=name, SMILES=variant.smiles(), group=group, generated=True))
+    CORE_VARIANTS.update(GENERATED_CORES)
+
+
+_generate_family_cores()
 PIECES_TABLE = pd.DataFrame(_entries)
+PIECES_TABLE['generated'] = PIECES_TABLE['generated'].eq(True)
 
 ABBREVIATION_TO_GROUP: dict[str, str] = dict(zip(ABBREVIATIONS, GROUPS))
 
@@ -131,13 +176,36 @@ def backbone_cores(backbone: str) -> list[str]:
     return [core for core, variant in CORE_VARIANTS.items() if variant.backbone == backbone]
 
 
+_CORE_OF_VARIANT: dict[CoreVariant, str] = {}
+for _core, _variant in CORE_VARIANTS.items():
+    _CORE_OF_VARIANT.setdefault(_variant, _core)
+
+
 def core_with_sites(backbone: str, **sites: str) -> str:
-    """Core with the variants of the sites, e.g. core_with_sites('glycerol', sn1='alkyl', sn2='acyl') --> 'AEG'"""
+    """Core with the variants of the sites, e.g. core_with_sites('glycerol', sn1='alkyl', sn2='acyl') --> 'AEG'
+    (listed or generated)"""
     wanted = CoreVariant.from_json(backbone, sites)
-    found = [core for core, variant in CORE_VARIANTS.items() if variant == wanted]
-    if not found:
+    if wanted not in _CORE_OF_VARIANT:
         raise KeyError(f'no core in pieces.json is {backbone} with {sites}')
-    return found[0]
+    return _CORE_OF_VARIANT[wanted]
+
+
+def core_family(core: str) -> str | None:
+    """Family (backbone of CORE_FAMILIES) of a core, None for cores without a family"""
+    variant = CORE_VARIANTS.get(core)
+    return variant.backbone if variant is not None and variant.backbone in CORE_FAMILIES else None
+
+
+def family_cores(family: str, listed_only: bool = False) -> list[str]:
+    """Cores of a family: those of pieces.json first, then the generated ones"""
+    listed = [core for core, variant in CORE_VARIANTS.items()
+              if variant.backbone == family and core not in GENERATED_CORES]
+    return listed if listed_only else listed + [c for c, v in GENERATED_CORES.items() if v.backbone == family]
+
+
+def resolve_core_alias(name: str) -> str:
+    """The abbreviation of a core given by the generated name of a listed variant (e.g. SE 27:1 -> CE), else name"""
+    return CORE_ALIASES.get(name, name)
 
 
 def pieces_in_groups(groups: tuple[str, ...]) -> dict[str, str]:
@@ -152,12 +220,14 @@ def takes_chains(piece: str) -> bool:
 
 
 def core_class(core: str) -> str:
-    """Class of a core (CORE_CLASS_NAMES): Quinones, Carotenoids, Sterols (core lipids ST and SE), Lipid cores for
-    the others"""
+    """Class of a core or core family (CORE_CLASS_NAMES): Quinones, Carotenoids, Sterols (the steroid family), Lipid
+    cores for the others"""
+    if core in CORE_FAMILIES:
+        return 'Sterols' if core == 'steroid' else CORE_FAMILIES[core].capitalize()
     group = ABBREVIATION_TO_GROUP.get(core)
     if group in ('quinones', 'carotenoids'):
         return group.capitalize()
-    return 'Sterols' if group == 'core lipids' and core.startswith(('ST ', 'SE ')) else 'Lipid cores'
+    return 'Sterols' if core_family(core) == 'steroid' else 'Lipid cores'
 
 
 if __name__ == '__main__':

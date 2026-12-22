@@ -1230,7 +1230,8 @@
     {
       "abbreviation": "CE",
       "name": "cholesteryl ester",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(=CCC3C2CCC2(C)C(C(C)CCCC(C)C)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "cholesterol", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of CE 8:0 replaced"
     },
     {
@@ -1242,85 +1243,99 @@
     {
       "abbreviation": "SE 28:1",
       "name": "SE 28:1",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(=CCC3C2CCC2(C)C(C(C)CCC(C)C(C)C)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "campesterol", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of SE 28:1/8:0 replaced"
     },
     {
       "abbreviation": "SE 28:2",
       "name": "SE 28:2",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(=CCC3C2CCC2(C)C(C(C)C=CC(C)C(C)C)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "brassicasterol", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of SE 28:2/8:0 replaced"
     },
     {
       "abbreviation": "SE 29:1",
       "name": "SE 29:1",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(=CCC3C2CCC2(C)C(C(C)CCC(CC)C(C)C)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "sitosterol", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of SE 29:1/8:0 replaced"
     },
     {
       "abbreviation": "SE 29:2",
       "name": "SE 29:2",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(=CCC3C2CCC2(C)C(C(C)C=CC(CC)C(C)C)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "stigmasterol", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of SE 29:2/8:0 replaced"
     },
     {
       "abbreviation": "ST 24:1;O3;G",
       "name": "ST 24:1;O3;G",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(CCC3C2CCC2(C)C(C(C)CCC(=O)NCC(=O)O)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "lithocholic", "side chain": "glycine", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 24:1;O3;G/8:0 replaced"
     },
     {
       "abbreviation": "ST 24:1;O3;T",
       "name": "ST 24:1;O3;T",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(CCC3C2CCC2(C)C(C(C)CCC(O)=NCCS(=O)(=O)O)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "lithocholic", "side chain": "taurine", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 24:1;O3;T/8:0 replaced"
     },
     {
       "abbreviation": "ST 24:1;O4",
       "name": "ST 24:1;O4",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(CCC3C2CC(O)C2(C)C(C(C)CCC(=O)O)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "deoxycholic", "side chain": "acid", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 24:1;O4/8:0 replaced"
     },
     {
       "abbreviation": "ST 24:1;O4;G",
       "name": "ST 24:1;O4;G",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(CCC3C2CC(O)C2(C)C(C(C)CCC(=O)NCC(=O)O)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "deoxycholic", "side chain": "glycine", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 24:1;O4;G/8:0 replaced"
     },
     {
       "abbreviation": "ST 24:1;O4;T",
       "name": "ST 24:1;O4;T",
-      "SMILES": "[Cs]C(=O)OC1CCC2(C)C(CCC3C2CC(O)C2(C)C(C(C)CCC(O)=NCCS(=O)(=O)O)CCC32)C1",
+      "backbone": "steroid",
+      "sites": {"nucleus": "deoxycholic", "side chain": "taurine", "3-O": "acyl"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 24:1;O4;T/8:0 replaced"
     },
     {
       "abbreviation": "ST 27:1;O;Hex",
       "name": "ST 27:1;O;Hex",
-      "SMILES": "[Cs]C(=O)OCC1OC(OC2CCC3(C)C(=CCC4C3CCC3(C)C(C(C)CCCC(C)C)CCC43)C2)C(O)C(O)C1O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "cholesterol", "3-O": "acyl-hexoside"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 27:1;O;Hex;FA 8:0 replaced"
     },
     {
       "abbreviation": "ST 28:1;O;Hex",
       "name": "ST 28:1;O;Hex",
-      "SMILES": "[Cs]C(=O)OCC1OC(OC2CCC3(C)C(=CCC4C3CCC3(C)C(C(C)CCC(C)C(C)C)CCC43)C2)C(O)C(O)C1O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "campesterol", "3-O": "acyl-hexoside"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 28:1;O;Hex;FA 8:0 replaced"
     },
     {
       "abbreviation": "ST 28:2;O;Hex",
       "name": "ST 28:2;O;Hex",
-      "SMILES": "[Cs]C(=O)OCC1OC(OC2CCC3(C)C(=CCC4C3CCC3(C)C(C(C)C=CC(C)C(C)C)CCC43)C2)C(O)C(O)C1O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "brassicasterol", "3-O": "acyl-hexoside"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 28:2;O;Hex;FA 8:0 replaced"
     },
     {
       "abbreviation": "ST 29:1;O;Hex",
       "name": "ST 29:1;O;Hex",
-      "SMILES": "[Cs]C(=O)OCC1OC(OC2CCC3(C)C(=CCC4C3CCC3(C)C(C(C)CCC(CC)C(C)C)CCC43)C2)C(O)C(O)C1O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "sitosterol", "3-O": "acyl-hexoside"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 29:1;O;Hex;FA 8:0 replaced"
     },
     {
       "abbreviation": "ST 29:2;O;Hex",
       "name": "ST 29:2;O;Hex",
-      "SMILES": "[Cs]C(=O)OCC1OC(OC2CCC3(C)C(=CCC4C3CCC3(C)C(C(C)C=CC(CC)C(C)C)CCC43)C2)C(O)C(O)C1O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "stigmasterol", "3-O": "acyl-hexoside"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite: acyl chain of ST 29:2;O;Hex;FA 8:0 replaced"
     },
     {
@@ -1332,91 +1347,106 @@
     {
       "abbreviation": "ST 24:1;O3;S",
       "name": "ST 24:1;O3;S",
-      "SMILES": "C[C@H](CCC(O)=O)[C@H]1CC[C@H]2[C@@H]3CC[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3CC[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "lithocholic", "side chain": "acid", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:2;O3;S",
       "name": "ST 24:2;O3;S",
-      "SMILES": "C[C@H](CCC(O)=O)[C@H]1CC[C@H]2[C@H]3[C@H](CC[C@]12C)[C@@]1(C)CC[C@H](C[C@H]1CC3=O)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "7-oxolithocholic", "side chain": "acid", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O4;S",
       "name": "ST 24:1;O4;S",
-      "SMILES": "C[C@H](CCC(O)=O)[C@H]1CC[C@H]2[C@@H]3CC[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3C[C@H](O)[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "deoxycholic", "side chain": "acid", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O5;S",
       "name": "ST 24:1;O5;S",
-      "SMILES": "C[C@H](CCC(O)=O)[C@H]1CC[C@H]2[C@@H]3[C@H](O)C[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3C[C@H](O)[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "cholic", "side chain": "acid", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O3;G;S",
       "name": "ST 24:1;O3;G;S",
-      "SMILES": "C[C@H](CCC(=O)NCC(O)=O)[C@H]1CC[C@H]2[C@@H]3CC[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3CC[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "lithocholic", "side chain": "glycine", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O4;G;S",
       "name": "ST 24:1;O4;G;S",
-      "SMILES": "C[C@H](CCC(=O)NCC(O)=O)[C@H]1CC[C@H]2[C@@H]3CC[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3C[C@H](O)[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "deoxycholic", "side chain": "glycine", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O5;G;S",
       "name": "ST 24:1;O5;G;S",
-      "SMILES": "C[C@H](CCC(=O)NCC(O)=O)[C@H]1CC[C@H]2[C@@H]3[C@H](O)C[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3C[C@H](O)[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "cholic", "side chain": "glycine", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O3;T;S",
       "name": "ST 24:1;O3;T;S",
-      "SMILES": "C[C@H](CCC(=O)NCCS(O)(=O)=O)[C@H]1CC[C@H]2[C@@H]3CC[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3CC[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "lithocholic", "side chain": "taurine", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O4;T;S",
       "name": "ST 24:1;O4;T;S",
-      "SMILES": "C[C@H](CCC(=O)NCCS(O)(=O)=O)[C@H]1CC[C@H]2[C@@H]3CC[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3C[C@H](O)[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "deoxycholic", "side chain": "taurine", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 24:1;O5;T;S",
       "name": "ST 24:1;O5;T;S",
-      "SMILES": "C[C@H](CCC(=O)NCCS(O)(=O)=O)[C@H]1CC[C@H]2[C@@H]3[C@H](O)C[C@@H]4C[C@@H](CC[C@]4(C)[C@H]3C[C@H](O)[C@]12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "cholic", "side chain": "taurine", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 27:1;O;S",
       "name": "ST 27:1;O;S",
-      "SMILES": "CC(C)CCCC(C)C1CCC2C3CC=C4CC(CCC4(C)C3CCC12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "cholesterol", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 28:2;O;S",
       "name": "ST 28:2;O;S",
-      "SMILES": "CC(C)C(C)C=CC(C)C1CCC2C3CC=C4CC(CCC4(C)C3CCC12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "brassicasterol", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 28:1;O;S",
       "name": "ST 28:1;O;S",
-      "SMILES": "CC(C)C(C)CCC(C)C1CCC2C3CC=C4CC(CCC4(C)C3CCC12C)OS(O)(=O)=O",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "campesterol", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 29:1;O;S",
       "name": "ST 29:1;O;S",
-      "SMILES": "CCC(CCC(C)C1CCC2C3CC=C4CC(CCC4(C)C3CCC12C)OS(O)(=O)=O)C(C)C",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "sitosterol", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     },
     {
       "abbreviation": "ST 29:2;O;S",
       "name": "ST 29:2;O;S",
-      "SMILES": "CCC(C=CC(C)C1CCC2C3CC=C4CC(CCC4(C)C3CCC12C)OS(O)(=O)=O)C(C)C",
+      "backbone": "steroid",
+      "sites": {"nucleus": "sterol", "side chain": "stigmasterol", "3-O": "sulfate"},
       "notes": "MS-DIAL library in library_arch_mp1_msdial_jul.sqlite"
     }
   ],
@@ -1507,97 +1537,113 @@
     {
       "abbreviation": "Bacterioruberin",
       "name": "Bacterioruberin",
-      "SMILES": "CC(/C=C/C=C(C)/C=C/C=C(C)/C=C/[C@H](CCC(C)(C)O)C(C)(C)O)=C\\C=C\\C=C(C)\\C=C\\C=C(C)\\C=C\\C=C(C)\\C=C\\[C@H](CCC(C)(C)O)C(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(2S)-2-(3-hydroxy-3-methylbutyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ", "half 2": "(2S)-2-(3-hydroxy-3-methylbutyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "Monoanhydrobacterioruberin",
       "name": "Monoanhydrobacterioruberin",
-      "SMILES": "CC(C)=CC[C@@H](/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/[C@H](CCC(C)(C)O)C(C)(C)O)C(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(2S)-2-(3-methylbut-2-enyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ", "half 2": "(2S)-2-(3-hydroxy-3-methylbutyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "Bisanhydrobacterioruberin",
       "name": "Bisanhydrobacterioruberin",
-      "SMILES": "CC(C)=CC[C@@H](/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/[C@H](CC=C(C)C)C(C)(C)O)C(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(2S)-2-(3-methylbut-2-enyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ", "half 2": "(2S)-2-(3-methylbut-2-enyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "Trisanhydrobacterioruberin",
       "name": "Trisanhydrobacterioruberin",
-      "SMILES": "CC(C)=CCC(/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/[C@H](CC=C(C)C)C(C)(C)O)=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "2-(3-methylbut-2-enyl)-3,4-didehydro-ψ", "half 2": "(2S)-2-(3-methylbut-2-enyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "Tetrasanhydrobacterioruberin",
       "name": "Tetrasanhydrobacterioruberin",
-      "SMILES": "CC(C)=CCC(/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/C(CC=C(C)C)=C(C)C)=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "2-(3-methylbut-2-enyl)-3,4-didehydro-ψ", "half 2": "2-(3-methylbut-2-enyl)-3,4-didehydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "dihydro-bisanhydrobacterioruberin",
       "name": "dihydro-bisanhydrobacterioruberin",
-      "SMILES": "CC(C)=CC[C@@H](CC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/[C@H](CC=C(C)C)C(C)(C)O)C(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(2S)-2-(3-methylbut-2-enyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ", "half 2": "(2R)-2-(3-methylbut-2-enyl)-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "isopentenyldehydrorhodopin",
       "name": "isopentenyldehydrorhodopin",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/[C@H](CC=C(C)C)C(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "(2S)-2-(3-methylbut-2-enyl)-3,4-didehydro-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "dihydro isopentenyl dehydrorhodopin",
       "name": "dihydro isopentenyl dehydrorhodopin",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CC[C@H](CC=C(C)C)C(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "(2R)-2-(3-methylbut-2-enyl)-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "alpha-Carotene",
       "name": "alpha-Carotene",
-      "SMILES": "CC1=CCCC(C)(C)C1/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1=C(C)CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "ε"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "beta-Carotene",
       "name": "beta-Carotene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)CCCC2(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "gamma-carotene",
       "name": "gamma-carotene",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1=C(C)CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "delta-Carotene",
       "name": "delta-Carotene",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1C(C)=CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ε", "half 2": "ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "epsilon-carotene",
       "name": "epsilon-carotene",
-      "SMILES": "CC1=CCCC(C)(C)C1/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1C(C)=CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ε", "half 2": "ε"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "zeta-carotene",
       "name": "zeta-carotene",
-      "SMILES": "CC(C)=CCC/C(C)=C/CC/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8-dihydro-ψ", "half 2": "7,8-dihydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "4,4'-diapo-zeta-carotene",
       "name": "4,4'-diapo-zeta-carotene",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8-dihydro-4-apo-ψ", "half 2": "7,8-dihydro-4-apo-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "7,8-dihydro-beta-carotene",
       "name": "7,8-dihydro-beta-carotene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CCC2=C(C)CCCC2(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "7,8-dihydro-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
@@ -1609,115 +1655,134 @@
     {
       "abbreviation": "beta-carotene 5,6-epoxide",
       "name": "beta-carotene 5,6-epoxide",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C23OC2(C)CCCC3(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "5,6-epoxy-5,6-dihydro-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "1'-hydroxy-gamma-carotene",
       "name": "1'-hydroxy-gamma-carotene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CCCC(C)(C)O)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "4-hydroxy-all-trans-beta-carotene",
       "name": "4-hydroxy-all-trans-beta-carotene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(O)CCC2(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "4-hydroxy-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "4,4-dihydroxy-all-trans-beta-carotene",
       "name": "4,4-dihydroxy-all-trans-beta-carotene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(O)(O)CCC2(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "4,4-dihydroxy-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "Bisdehydro-beta-carotene",
       "name": "Bisdehydro-beta-carotene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C=CCC2(C)C)C(C)(C)CC=C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "3,4-didehydro-β", "half 2": "3,4-didehydro-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "(2R,3S,3'S)-2,3,3'-Trihydroxy-beta,beta-carotene-4,4'-dione",
       "name": "(2R,3S,3'S)-2,3,3'-Trihydroxy-beta,beta-carotene-4,4'-dione",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(=O)[C@@H](O)[C@H](O)C2(C)C)C(C)(C)C[C@H](O)C1=O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3S)-3-hydroxy-4-oxo-β", "half 2": "(2R,3S)-2,3-dihydroxy-4-oxo-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "(2R,2'R,3S,3'S)-2,2',3,3'-Tetrahydroxy-beta,beta-carotene-4,4'-dione",
       "name": "(2R,2'R,3S,3'S)-2,2',3,3'-Tetrahydroxy-beta,beta-carotene-4,4'-dione",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(=O)[C@@H](O)[C@H](O)C2(C)C)C(C)(C)[C@@H](O)[C@H](O)C1=O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(2R,3S)-2,3-dihydroxy-4-oxo-β", "half 2": "(2R,3S)-2,3-dihydroxy-4-oxo-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "(3R,3'R,6'R,9-cis)-Carotene-3,3'-diol",
       "name": "(3R,3'R,6'R,9-cis)-Carotene-3,3'-diol",
-      "SMILES": "CC1=CC(O)CC(C)(C)[C@@H]1/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)\\C=C\\C1=C(C)C[C@@H](O)CC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R,9Z)-3-hydroxy-β", "half 2": "(6S)-3-hydroxy-ε"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "e,e-carotene-3,3'-dione",
       "name": "e,e-carotene-3,3'-dione",
-      "SMILES": "CC1=CC(=O)CC(C)(C)C1/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1C(C)=CC(=O)CC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "3-oxo-ε", "half 2": "3-oxo-ε"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "5,8-Epoxy-5,8-dihydro-10'-apo-b,y-carotene-3,10'-diol",
       "name": "5,8-Epoxy-5,8-dihydro-10'-apo-b,y-carotene-3,10'-diol",
-      "SMILES": "C/C(=C/C=C/C(C)=C/C=C/C=C(C)/C=C/CO)C1C=C2C(C)(C)CC(O)CC2(C)O1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "5,8-epoxy-5,8-dihydro-3-hydroxy-β", "half 2": "10-apo-10-ol"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "4'-apo-beta-carotenol",
       "name": "4'-apo-beta-carotenol",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CO)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "4-apo-4-ol"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "4'-apo-beta-carotenal",
       "name": "4'-apo-beta-carotenal",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)C=O)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "4-apo-4-al"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "6'-apo-beta-carotenal",
       "name": "6'-apo-beta-carotenal",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=O)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "6-apo-6-al"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "(3R)-3-hydroxy-8'-apo-beta-carotenol",
       "name": "(3R)-3-hydroxy-8'-apo-beta-carotenol",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CO)C(C)(C)C[C@H](O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R)-3-hydroxy-β", "half 2": "8-apo-8-ol"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "10'-apo-beta-carotenal",
       "name": "10'-apo-beta-carotenal",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=O)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "10-apo-10-al"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "12'-apo-beta-carotenol",
       "name": "12'-apo-beta-carotenol",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(\\C)CO)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "12-apo-12-ol"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "12'-apo-beta-carotenal",
       "name": "12'-apo-beta-carotenal",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(\\C)C=O)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "12-apo-12-al"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "(3R)-3-hydroxy-12'-apo-beta-carotenal",
       "name": "(3R)-3-hydroxy-12'-apo-beta-carotenal",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(\\C)C=O)C(C)(C)C[C@H](O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R)-3-hydroxy-β", "half 2": "12-apo-12-al"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "(3R)-3-hydroxy-12'-apo-beta-carotenol",
       "name": "(3R)-3-hydroxy-12'-apo-beta-carotenol",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(\\C)CO)C(C)(C)C[C@H](O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R)-3-hydroxy-β", "half 2": "12-apo-12-ol"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
@@ -1729,139 +1794,162 @@
     {
       "abbreviation": "1',2'-Dihydro-gamma-carotene",
       "name": "1',2'-Dihydro-gamma-carotene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CCCC(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "1,2-dihydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "neoxanthin",
       "name": "neoxanthin",
-      "SMILES": "C/C(C=C=C1C(C)(C)C[C@H](O)C[C@@]1(C)O)=C\\C=C\\C(C)=C\\C=C\\C=C(C)\\C=C\\C=C(C)\\C=C\\[C@@]12O[C@]1(C)C[C@@H](O)CC2(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3S,5R,6S)-5,6-epoxy-5,6-dihydro-3-hydroxy-β", "half 2": "(3S,5R)-6,7-didehydro-5,6-dihydro-3,5-dihydroxy-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "lactucaxanthin",
       "name": "lactucaxanthin",
-      "SMILES": "CC1=C[C@H](O)CC(C)(C)[C@H]1/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/[C@H]1C(C)=C[C@H](O)CC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R,6R)-3-hydroxy-ε", "half 2": "(3R,6R)-3-hydroxy-ε"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "adonixanthin",
       "name": "adonixanthin",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(=O)[C@@H](O)CC2(C)C)C(C)(C)C[C@H](O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R)-3-hydroxy-β", "half 2": "(3S)-3-hydroxy-4-oxo-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "parasiloxanthin",
       "name": "parasiloxanthin",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CCC2=C(C)C[C@@H](O)CC2(C)C)C(C)(C)C[C@H](O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R)-3-hydroxy-β", "half 2": "(3R)-7,8-dihydro-3-hydroxy-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "zeinoxanthin",
       "name": "zeinoxanthin",
-      "SMILES": "CC1=CCCC(C)(C)[C@H]1/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1=C(C)C[C@@H](O)CC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R)-3-hydroxy-β", "half 2": "(6R)-ε"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "meso-zeaxanthin",
       "name": "meso-zeaxanthin",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C[C@H](O)CC2(C)C)C(C)(C)C[C@H](O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3R)-3-hydroxy-β", "half 2": "(3S)-3-hydroxy-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "alpha-zeacarotene",
       "name": "alpha-zeacarotene",
-      "SMILES": "CC(C)=CCC/C(C)=C/CC/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1C(C)=CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ε", "half 2": "7,8-dihydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "1'-Hydroxy-gamma-carotene glucoside",
       "name": "1'-Hydroxy-gamma-carotene glucoside",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CCCC(C)(C)O[C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "1-(glucopyranosyloxy)-1,2-dihydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "chlorobactene",
       "name": "chlorobactene",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/c1c(C)ccc(C)c1C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "φ", "half 2": "ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "citranaxanthin",
       "name": "citranaxanthin",
-      "SMILES": "CC(=O)/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1=C(C)CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "5-apo-18-nor-6-one"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "canthaxanthin",
       "name": "canthaxanthin",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(=O)CCC2(C)C)C(C)(C)CCC1=O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "4-oxo-β", "half 2": "4-oxo-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "echinenone",
       "name": "echinenone",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(=O)CCC2(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "4-oxo-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "3-hydroxy-echinenone",
       "name": "3-hydroxy-echinenone",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(=O)[C@@H](O)CC2(C)C)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "(3S)-3-hydroxy-4-oxo-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "alpha-cryptoxanthin",
       "name": "alpha-cryptoxanthin",
-      "SMILES": "CC1=C[C@H](O)CC(C)(C)[C@H]1/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1=C(C)CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "(3R,6R)-3-hydroxy-ε"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "astacene",
       "name": "astacene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C2=C(C)C(=O)C(=O)CC2(C)C)C(C)(C)CC(=O)C1=O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "3,4-dioxo-β", "half 2": "3,4-dioxo-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "crocetin dialdehyde",
       "name": "crocetin dialdehyde",
-      "SMILES": "C/C(C=O)=C\\C=C\\C(C)=C\\C=C\\C=C(C)\\C=C\\C=C(/C)C=O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "8-apo-8-al", "half 2": "8-apo-8-al"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "neurosporene",
       "name": "neurosporene",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "7,8-dihydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "spirilloxanthin",
       "name": "spirilloxanthin",
-      "SMILES": "COC(C)(C)C/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/CC(C)(C)OC",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "3,4-didehydro-1,2-dihydro-1-methoxy-ψ", "half 2": "3,4-didehydro-1,2-dihydro-1-methoxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "spheroidene",
       "name": "spheroidene",
-      "SMILES": "COC(C)(C)C/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8-dihydro-ψ", "half 2": "3,4-didehydro-1,2-dihydro-1-methoxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "3,4-dihydrospheroidene",
       "name": "3,4-dihydrospheroidene",
-      "SMILES": "COC(C)(C)CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8-dihydro-ψ", "half 2": "1,2-dihydro-1-methoxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "spheroiden-2-one",
       "name": "spheroiden-2-one",
-      "SMILES": "COC(C)(C)C(=O)/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8-dihydro-ψ", "half 2": "3,4-didehydro-1,2-dihydro-1-methoxy-2-oxo-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "rhodopin",
       "name": "rhodopin",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CCCC(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
@@ -1873,67 +1961,78 @@
     {
       "abbreviation": "(3E)-3,4-didehydrorhodopin",
       "name": "(3E)-3,4-didehydrorhodopin",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/CC(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "3,4-didehydro-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "torulene",
       "name": "torulene",
-      "SMILES": "CC(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C1=C(C)CCCC1(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "3,4-didehydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "1'-hydroxytorulene",
       "name": "1'-hydroxytorulene",
-      "SMILES": "CC1=C(/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)/C=C/CC(C)(C)O)C(C)(C)CCC1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "β", "half 2": "3,4-didehydro-1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "fucoxanthin",
       "name": "fucoxanthin",
-      "SMILES": "CC(=O)O[C@H]1CC(C)(C)C(=C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)C(=O)C[C@@]23O[C@]2(C)C[C@@H](O)CC3(C)C)[C@](C)(O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3S,5R,6S)-5,6-epoxy-5,6,7,8-tetrahydro-3-hydroxy-8-oxo-β", "half 2": "(3S,5R)-3-acetoxy-6,7-didehydro-5,6-dihydro-5-hydroxy-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "dinochrome A",
       "name": "dinochrome A",
-      "SMILES": "CC(=O)O[C@H]1CC(C)(C)C(=C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(\\C)[C@H]2C=C3C(C)(C)C[C@H](O)C[C@@]3(C)O2)[C@](C)(O)C1",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "(3S,5R,8R)-5,8-epoxy-5,8-dihydro-3-hydroxy-β", "half 2": "(3S,5R)-3-acetoxy-6,7-didehydro-5,6-dihydro-5-hydroxy-β"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "lycoxanthin",
       "name": "lycoxanthin",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CC/C=C(\\C)CO",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "16-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "Lycopene",
       "name": "Lycopene",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "didehydrolycopene",
       "name": "didehydrolycopene",
-      "SMILES": "CC(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "ψ", "half 2": "3,4-didehydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "4,4'-diapolycopene",
       "name": "4,4'-diapolycopene",
-      "SMILES": "CC(C)=C/C=C/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "4-apo-ψ", "half 2": "4-apo-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "1,1'-dihydroxy-1,1',2,2'-tetrahydrolycopene",
       "name": "1,1'-dihydroxy-1,1',2,2'-tetrahydrolycopene",
-      "SMILES": "CC(/C=C/C=C(C)/C=C/C=C(\\C)CCCC(C)(C)O)=C\\C=C\\C=C(C)\\C=C\\C=C(C)\\C=C\\C=C(/C)CCCC(C)(C)O",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "1,2-dihydro-1-hydroxy-ψ", "half 2": "1,2-dihydro-1-hydroxy-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "phytoene",
       "name": "phytoene",
-      "SMILES": "CC(C)=CCC/C(C)=C/CC/C(C)=C/CC/C(C)=C/C=C/C=C(\\C)CC/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8,11,12-tetrahydro-ψ", "half 2": "7,8,11,12-tetrahydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
@@ -1945,19 +2044,22 @@
     {
       "abbreviation": "phytofluene",
       "name": "phytofluene",
-      "SMILES": "CC(C)=CCC/C(C)=C/CC/C(C)=C/C=C/C(C)=C/C=C/C=C(\\C)CC/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8-dihydro-ψ", "half 2": "7,8,11,12-tetrahydro-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "4,4'-diapophytofluene",
       "name": "4,4'-diapophytofluene",
-      "SMILES": "CC(C)=CCC/C(C)=C/C=C/C(C)=C/C=C/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "7,8-dihydro-4-apo-ψ", "half 2": "7,8,11,12-tetrahydro-4-apo-ψ"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {
       "abbreviation": "6-Geranylgeranyl 8'-methyl 6,8'-diapocarotene-6,8'-dioate",
       "name": "6-Geranylgeranyl 8'-methyl 6,8'-diapocarotene-6,8'-dioate",
-      "SMILES": "COC(=O)/C(C)=C/C=C/C(C)=C/C=C/C=C(C)/C=C/C=C(C)/C=C/C(=O)OC/C=C(\\C)CC/C=C(\\C)CC/C=C(\\C)CCC=C(C)C",
+      "backbone": "carotenoid",
+      "sites": {"half 1": "geranylgeranyl 6-apo-6-oate", "half 2": "methyl 8-apo-8-oate"},
       "notes": "derived from archlipids_high_conf.sqlite"
     },
     {

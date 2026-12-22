@@ -80,3 +80,4 @@ def sum_composition(core: str, sphingoid: bool, carbons: int, double_bonds: int,
         return None
     (c_sph, db_sph), (c_acyl, db_acyl) = split
     return str(Chain(c_sph, db_sph)), str(Chain(c_acyl, db_acyl, hydroxy=hydroxy))
+

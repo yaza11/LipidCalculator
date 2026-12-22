@@ -35,8 +35,8 @@ from dataclasses import replace
 from typing import Iterable, Iterator
 
 from LipidCalculator.logging_utils import default_workers, quiet
-from LipidCalculator.structures.assembly import END, Assembly, Options, AssemblyRules, core_infos, isoprenoid_core, \
-    sphingoid_sites
+from LipidCalculator.structures.assembly import END, Assembly, Options, AssemblyRules, core_infos, core_path, \
+    isoprenoid_core, sphingoid_sites
 
 ATTESTATION_FILE: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
                                      'attested_combinations.json.gz')
@@ -237,11 +237,13 @@ class AttestedRules(AssemblyRules):
         if isinstance(path, str):
             return False
         core, heads, chains, mods = path
-        heads, chains = list(heads), list(chains)
+        heads, chains, start = list(heads), list(chains), core_path(core)
         a = Assembly()
         while (options := self.options(a)) is not None:
-            if options.kind == 'core':
-                value = core
+            if options.kind in ('core', 'variant'):
+                if not start:
+                    return False
+                value = start.pop(0)
             elif options.kind == 'head':
                 value = heads.pop(0) if heads else END
             elif options.kind == 'modifications':
@@ -276,10 +278,15 @@ class AttestedRules(AssemblyRules):
     def _mods_node(self, a: Assembly) -> dict:
         return self._chains_node(a).get(WILDCARD if 'chains' in self.relax else a.chains, {})
 
+    def _core_candidates(self) -> list[str]:
+        return [c for c in core_infos() if c in self.trie]
+
+    def _core_rule(self, n: int) -> str:
+        return f'attested cores ({n})'
+
     def options(self, a: Assembly) -> Options | None:
         if a.core is None:
-            values = [c for c in core_infos() if c in self.trie]
-            return Options('core', 'core', f'attested cores ({len(values)})', lambda: values)
+            return super().options(a)
         if not a.heads_closed:
             if 'heads' in self.relax:
                 return super().options(a)

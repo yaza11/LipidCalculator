@@ -144,6 +144,9 @@ class UnconstrainedRules(AssemblyRules):
         return self._variants[chain_mode]
 
     # --- structure ---
+    def _core_candidates(self) -> list[str]:
+        return list(core_infos())  # all variants of the core families
+
     def n_head_sites(self, core: str) -> int:
         return core_infos()[core].n_head_sites
 

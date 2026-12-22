@@ -33,6 +33,18 @@
     }
   },
 
+  "core_families": {
+    "steroid": {
+      "variants": "all",
+      "help": "steroid cores (nucleus, side chain, 3-O substituent; see backbones.py): 'all' allowed combinations or only those 'listed' in pieces.json"
+    },
+    "carotenoid": {
+      "variants": "all",
+      "help": "carotenoids from two halves (carotenoid_halves.json): 'all' combinations or only those 'listed' in pieces.json"
+    }
+  },
+  "core_families_help": "families of cores that are variants of a structural backbone: the core step offers the family, one step per site of the backbone follows",
+
   "families": [
     {
       "name": "fatty chain lipids",

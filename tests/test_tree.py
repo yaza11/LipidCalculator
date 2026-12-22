@@ -1,6 +1,6 @@
 """
-The tree of building blocks (explorer/trees.py) contains every piece of pieces.json, every ArchLips core and every
-name of the vocabulary.
+The tree of building blocks (explorer/trees.py) contains every piece of pieces.json (the generated cores of the core
+families by the variants of their sites), every ArchLips core and every name of the vocabulary.
 
     pytest tests/test_tree.py
     python -m tests.test_tree
@@ -8,7 +8,8 @@ name of the vocabulary.
 from functools import lru_cache
 
 from LipidCalculator.structures.isoprenoid.archlips_cores import archlips_core_specs
-from LipidCalculator.structures.pieces import ABBREVIATIONS
+from LipidCalculator.structures.backbones import BACKBONES
+from LipidCalculator.structures.pieces import ABBREVIATIONS, CORE_FAMILIES, GENERATED_CORES
 from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.explorer.trees import building_block_tree, search_index
 
@@ -23,7 +24,13 @@ def _missing(texts) -> list[str]:
 
 
 def test_pieces():
-    assert not (missing := _missing(ABBREVIATIONS)), f'pieces not in the tree: {missing}'
+    assert not (missing := _missing(a for a in ABBREVIATIONS if a not in GENERATED_CORES)), \
+        f'pieces not in the tree: {missing}'
+
+
+def test_core_family_variants():
+    variants = [v for family in CORE_FAMILIES for site in BACKBONES[family].sites.values() for v in site.variants]
+    assert not (missing := _missing(variants)), f'variants not in the tree: {missing}'
 
 
 def test_archlips_cores():

@@ -352,16 +352,54 @@ def _other_cores(covered: set[str]) -> Node:
     return group.add(sterols, carotenoids, rest)
 
 
+def _variant_smiles(smiles: str) -> str:
+    """SMILES of a structural variant for the drawing: chain sites as Cs, the fields of other sites left out"""
+    from collections import defaultdict
+    return smiles.replace('{}', '[Cs]').format_map(defaultdict(str))
+
+
+def _core_family(name: str) -> tuple[Node, set[str]]:
+    """Node of a core family (variants of a structural backbone): its sites with their variants and the cores of
+    pieces.json; the covered cores"""
+    from LipidCalculator.structures.backbones import BACKBONES
+    from LipidCalculator.structures.pieces import CORE_FAMILY_LABELS, family_cores, piece_smiles, CORE_VARIANTS
+
+    backbone = BACKBONES[name]
+    listed = family_cores(name, listed_only=True)
+    n_all = len(family_cores(name))
+    node = Node(name, 'family', info=f'{CORE_FAMILY_LABELS[name]}; {n_all} allowed combinations of the variants of '
+                                     f'its sites, {len(listed)} of them in pieces.json, the others are named '
+                                     f'systematically')
+    sites = Node('sites', 'group', info='one assembly step per site, in this order')
+    for site_name, site in backbone.sites.items():
+        site_node = Node(site_name, 'site', info=f'{len(site.variants)} variants')
+        for variant_name, variant in site.variants.items():
+            label = getattr(variant, 'label', '')
+            site_node.add(Node(variant_name, 'variant', names={'description': label} if label else {},
+                               smiles=_variant_smiles(variant.smiles)))
+        sites.add(site_node)
+    cores = Node('cores', 'group', info='variants in pieces.json')
+    for core in listed:
+        cores.add(Node(core, 'core', names=_core_names(core), smiles=piece_smiles(core),
+                       info=', '.join(f'{site}: {v}' for site, v in CORE_VARIANTS[core].sites)))
+    return node.add(sites, cores), set(listed)
+
+
 def building_block_tree() -> Node:
     from LipidCalculator.structures.pieces import backbone_cores, PIECES_BY_GROUP
-    from LipidCalculator.structures.backbones import BACKBONES
+    from LipidCalculator.structures.backbones import CHAIN_BACKBONES
+    from LipidCalculator.structures.pieces import CORE_FAMILIES
 
     root = Node('building blocks', 'root', info='LipidCalculator builds lipids from a core, head groups and chains; '
                                                 'each node lists its names in the naming conventions')
-    root.add(*(_backbone(name) for name in BACKBONES))
+    root.add(*(_backbone(name) for name in CHAIN_BACKBONES))
     isoprenoid = _isoprenoid()
     root.add(isoprenoid)
-    covered = {core for name in BACKBONES for core in backbone_cores(name)}
+    covered = {core for name in CHAIN_BACKBONES for core in backbone_cores(name)}
+    for family in CORE_FAMILIES:
+        node, members = _core_family(family)
+        root.add(node)
+        covered |= members
     covered |= {e['abbreviation'] for e in PIECES_BY_GROUP['core lipids'] if 'block' in e} | {'AR'}
     root.add(_other_cores(covered))
     root.add(_heads())
@@ -386,8 +424,8 @@ def search_index(root: Node) -> dict[str, list[str]]:
 # steps whose values are summarized by a rule instead of being listed
 _RULE_KINDS: set[str] = {'sum', 'chain'}
 # node kind of the options of a step
-_NODE_KINDS: dict[str, str] = {'core': 'core', 'head': 'head', 'presets': 'preset', 'modifications': 'modification',
-                               'sum': 'chains', 'chain': 'chains'}
+_NODE_KINDS: dict[str, str] = {'core': 'core', 'variant': 'preset', 'head': 'head', 'presets': 'preset',
+                               'modifications': 'modification', 'sum': 'chains', 'chain': 'chains'}
 
 
 def _value_text(value) -> str:
