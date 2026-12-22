@@ -76,6 +76,32 @@ formula_table(759.5778, mass_tolerance_ppm=3, elements=['C', 'H', 'N', 'O', 'P']
 - `formulas/precursor_fragments.py`: formulas of a precursor and its MS2 fragments that are consistent with each other
 - `formulas/table/`: precomputed, filterable formula table (DuckDB): `build_list.py`, `build_database.py`, `query.py`
 
+### Characteristic MS2 fragments
+
+Intense fragments of lipids that are explained by simple fragmentation: cleavage of the linkages between building
+blocks (ester, ether, glycosidic, phosphoester and amide bonds, C-N bonds of methylated amines), with water and adduct
+losses (`ms2/building_blocks.py`). Rules per lipid class and adduct (e.g. PC-DAG [M+H]+: ion of the PC head, m/z
+184.07) are mined from library spectra (`ms2/characteristic.py`) and applied to any species of the class:
+
+```python
+from LipidCalculator import Lipid
+from LipidCalculator.ms2.characteristic import characteristic_fragments
+from LipidCalculator.ms2.building_blocks import candidate_fragments
+
+characteristic_fragments('PE 16:0_18:1', '[M+H]+')   # m/z, ion formula, rule, expected relative intensity, evidence
+candidate_fragments(Lipid.parse('2Gly-GDGT-0'), '[M+NH4]+')   # all explainable fragments, simplest first per formula
+```
+
+Mining (msIO spectral library, in silico and measured spectra are counted separately):
+
+```bash
+python -m LipidCalculator.ms2.characteristic library.sqlite --out-dir results --workers 8 [--sample 5000] [--write-rules]
+```
+
+writes `per_compound.csv.gz` (intense peaks of every spectrum with their explanation), `class_rules.csv` (rules per
+class and adduct with frequency, median intensity, fixed ion/loss), `summary.csv` and, with `--write-rules`, the rules
+used by `characteristic_fragments` (`ms2/data/characteristic_fragments.json`).
+
 ## GUI
 
 ```bash
@@ -83,7 +109,8 @@ lipidcalculator-gui              # after installation
 python -m LipidCalculator.gui    # equivalent
 ```
 
-The tkinter app combines the IPL builder, adduct calculator, formula generator and isotope-pattern tool in tabs. Single
+The tkinter app combines the IPL builder, adduct calculator, formula generator, isotope-pattern tool and MS2 fragments
+in tabs. Single
 tools can be started on their own, e.g. `python -m LipidCalculator.gui.isotope`.
 
 The IPL builder has three tabs:
@@ -100,6 +127,11 @@ The IPL builder has three tabs:
 - **Isoprenoid blocks**: isoprenoid cores from isoprene units
 - **Batch / target list**: tables with formulas, m/z values and SMILES, from ranges of building blocks or for all
   lipids below the chosen steps of the Build tab's tree, with the sources that attest each combination
+
+The Build IPL and Isoprenoid blocks tabs show the characteristic MS2 fragments of the lipid for the selected adduct
+(see [Characteristic MS2 fragments](#characteristic-ms2-fragments); chain hydrocarbon ions on request). The **MS2
+fragments** tab annotates a pasted peak list of a lipid (m/z and intensity per line) with the fragments explained by its
+building blocks and marks the peaks that are characteristic for its class.
 
 ## Lipid nomenclature
 
@@ -176,7 +208,7 @@ Layers from bottom to top: chemistry ← structures ← nomenclature ← databas
 | `formulas/` | sum formulas from (MS1/MS2) masses: MILP, exact enumeration, precursor + fragments, formula table |
 | `structures/` | building blocks (`data/pieces.json`), backbones, chains, isoprenoid cores, building molecules (`build.py`), the `Lipid` class, equivalent pieces, comparison levels, assembly rules and attestation |
 | `nomenclature/` | naming conventions (`conventions/`: LIPID MAPS, ArchLips, trivial, LipidCalculator names, piece lists, Goslin) and the name registry (`names.py`, `vocabulary.py`) |
-| `ms2/` | MS2 fragment prediction (alpha/inductive/sigma cleavage), adduct placement on molecules |
+| `ms2/` | characteristic fragments from building blocks and library spectra, MS2 fragment prediction (alpha/inductive/sigma cleavage), adduct placement on molecules |
 | `drawing/` | depiction of lipids, molecule plots |
 | `databases/` | lipid atlas (SQLite), LIPID MAPS Structure Database reader |
 | `analysis/` | Kendrick mass defects (`kendrick.py`) and their overview plots and tables (`kendrick_overview.py`) |

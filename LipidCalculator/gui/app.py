@@ -10,6 +10,7 @@ from LipidCalculator.gui.adduct import AdductCalculatorFrame
 from LipidCalculator.gui.formula import FormulaGeneratorFrame
 from LipidCalculator.gui.ipl import IPLBuilderFrame
 from LipidCalculator.gui.isotope import IsotopePatternFrame
+from LipidCalculator.gui.ms2 import MS2AnnotationFrame
 
 
 class LipidCalculatorApp(tk.Tk):
@@ -35,12 +36,15 @@ class LipidCalculatorApp(tk.Tk):
         self.ipls = IPLBuilderFrame(self.notebook, send_targets={
             'Isotope pattern →': self._sender('isotopes'),
             'Adducts →': self._sender('adducts'),
+            'MS2 fragments →': self._sender('ms2'),
         })
+        self.ms2 = MS2AnnotationFrame(self.notebook)
 
         self.notebook.add(self.formulas, text='Formula from m/z')
         self.notebook.add(self.isotopes, text='Isotope pattern')
         self.notebook.add(self.adducts, text='Mass & adducts')
         self.notebook.add(self.ipls, text='IPL builder')
+        self.notebook.add(self.ms2, text='MS2 fragments')
 
         self._build_menu()
 
@@ -68,7 +72,8 @@ class LipidCalculatorApp(tk.Tk):
     def _about(self) -> None:
         messagebox.showinfo('About', 'LipidCalculator\nToolbox for dealing with intact polar lipids (IPLs).\n\n'
                                      'Modules: formula generation from m/z, isotope pattern prediction, '
-                                     'mass & adduct calculation, IPL construction.', parent=self)
+                                     'mass & adduct calculation, IPL construction, characteristic MS2 '
+                                     'fragments.', parent=self)
 
 
 def main():

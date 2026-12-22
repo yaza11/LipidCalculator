@@ -15,7 +15,8 @@ import pandas as pd
 from LipidCalculator.gui.common import PAD, SearchCombobox, run_in_thread
 from LipidCalculator.structures.assembly import END, Assembly, AssemblyRules, Options, core_infos
 from LipidCalculator.structures.isoprenoid.cores import CORE_TYPES
-from LipidCalculator.structures.pieces import PIECES_TABLE
+from LipidCalculator.structures.backbones import BACKBONES
+from LipidCalculator.structures.pieces import PIECES_TABLE, CORE_FAMILIES, CORE_FAMILY_LABELS
 
 SEP: str = ' – '
 MODELS: dict[str, str] = {
@@ -137,6 +138,17 @@ def _piece_names() -> dict[str, str]:
             if not pd.isna(name) and name != abbr}
 
 
+def _variant_label(site: str | None, value: str) -> str:
+    """Variant of a site of a core family with its description, e.g. 'sterol – cholest-5-en-3β-ol'"""
+    for family in CORE_FAMILIES:
+        variant = BACKBONES[family].sites.get(site, None)
+        variant = variant and variant.variants.get(value)
+        if variant is not None:
+            label = getattr(variant, 'label', '')
+            return f'{value}{SEP}{label}' if label and label != value else value
+    return value
+
+
 def _chain(chain: str) -> str:
     return chain[1:] if chain.startswith('C') and chain[1:2].isdigit() else chain
 
@@ -147,8 +159,12 @@ def modifications_label(mods) -> str:
     return ', '.join(f'{n} {label}' for n, label in ((db, 'DB'), (oh, 'OH'), (me, 'Me')) if n) or 'none'
 
 
-def value_label(kind: str, value) -> str:
-    """Label of a step value in the selection lists"""
+def value_label(kind: str, value, site: str | None = None) -> str:
+    """Label of a step value in the selection lists (site: of the step, for the variants of core families)"""
+    if kind == 'core' and value in CORE_FAMILIES:
+        return f'{value}{SEP}{CORE_FAMILY_LABELS[value]}'
+    if kind == 'variant':
+        return _variant_label(site, value)
     if kind == 'core':
         info = core_infos().get(value)
         if info is not None and info.kind == 'isoprenoid':
@@ -347,7 +363,7 @@ class AssemblyStepper(ttk.Frame):
         """Show the chosen value in the row of a step (a typed value is added to the list of the row)"""
         if value not in step.values:
             step.values.append(value)
-            step.labels = _unique([value_label(step.options.kind, v) for v in step.values])
+            step.labels = _unique([value_label(step.options.kind, v, step.options.site) for v in step.values])
             if step.counts is not None:
                 step.counts.append(None)
             step.widgets[1].all_values = self._display_labels(step)
@@ -359,7 +375,7 @@ class AssemblyStepper(ttk.Frame):
         values = list(options)
         if chosen and value not in values:  # a typed value
             values.append(value)
-        labels = _unique([value_label(options.kind, v) for v in values])
+        labels = _unique([value_label(options.kind, v, options.site) for v in values])
         k = len(self.steps)
         var = tk.StringVar(self, value='')
         label = ttk.Label(self.steps_frame, text=options.site.capitalize())

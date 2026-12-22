@@ -22,8 +22,10 @@ from LipidCalculator.structures.build import build_lipid, piece_mass, smiles_of
 from LipidCalculator.structures.isoprenoid.cores import (
     CORE_TYPES, DEFAULT_CARBONS, ISOPRENE_CARBONS, IsoprenoidChain, format_isoprenoid_spec, is_isoprenoid_spec
 )
+from LipidCalculator.structures.backbones import BACKBONES
 from LipidCalculator.structures.pieces import (
-    PIECES_TABLE, CORE_GROUPS, CORE_CLASS_NAMES, ABBREVIATIONS, core_class, takes_chains
+    PIECES_TABLE, CORE_GROUPS, CORE_CLASS_NAMES, ABBREVIATIONS, CORE_FAMILIES, CORE_FAMILY_LABELS, CORE_VARIANTS,
+    core_class, core_family, family_cores, takes_chains
 )
 from LipidCalculator.drawing.depiction import DepictionOptions, draw as draw_lipid
 from LipidCalculator.chemistry.mol_utils import mol_from_str
@@ -37,8 +39,9 @@ from LipidCalculator.gui.common import (
     PAD, ADDUCTS, ResultTable, SearchCombobox, SendTargets, add_labeled, hill_formula, run_in_thread, send_buttons,
     show_error
 )
+from LipidCalculator.gui.ms2 import DEFAULT_ADDUCT, FragmentPanel
 from LipidCalculator.gui.assembly import AssemblyStepper, attested_by, complete_below, is_complete, \
-    modifications_label
+    modifications_label, value_label
 from LipidCalculator.structures.assembly import Assembly, AssemblyRules
 from LipidCalculator.structures.isoprenoid.resolve import default_isoprenoid_chains, takes_core_double_bonds
 from LipidCalculator.structures.placeholders import remove_placeholder_atoms
@@ -51,7 +54,7 @@ DEFAULT_BATCH_ADDUCTS: list[str] = ['[M+H]+', '[M+NH4]+', '[M+Na]+']
 
 
 def _piece_labels(groups: list[str]) -> list[str]:
-    df = PIECES_TABLE[PIECES_TABLE.group.isin(groups)]
+    df = PIECES_TABLE[PIECES_TABLE.group.isin(groups) & ~PIECES_TABLE.generated]
     return [abbr if pd.isna(name) or name == abbr else f'{abbr}{SEP}{name}'
             for abbr, name in zip(df.abbreviation, df.name)]
 
@@ -61,13 +64,20 @@ HEAD_LABELS: list[str] = [NO_HEAD] + _piece_labels(['head groups', 'functional g
 
 def _core_labels(groups: list[str] = CORE_GROUPS) -> list[str]:
     """Cores (and quinones, carotenoids), tetraethers by family (the number of rings and isomer are chosen
+    separately), the variants of a core family (steroids, carotenoids) as the family (the variants are chosen
     separately)"""
     out = []
     for label in _piece_labels(groups):
         tetraether = tetraether_of(abbreviation(label))
-        if tetraether is None:
+        family = core_family(abbreviation(label))
+        if family is not None:
+            family_label = f'{family}{SEP}{CORE_FAMILY_LABELS[family]}'
+        elif tetraether is not None:
+            family_label = f'{tetraether[0]}{SEP}{CORE_TYPES[tetraether[0]].description}'
+        else:
             out.append(label)
-        elif (family_label := f'{tetraether[0]}{SEP}{CORE_TYPES[tetraether[0]].description}') not in out:
+            continue
+        if family_label not in out:
             out.append(family_label)
     return out
 
@@ -81,6 +91,8 @@ def _mass(abbr: str) -> float:
     """Monoisotopic mass of a building block (tetraether families: the core without rings)"""
     if abbr in TETRAETHER_FAMILIES:
         abbr = tetraether_piece(abbr, '0') or f'{abbr}-0'
+    if abbr in CORE_FAMILIES:
+        abbr = family_cores(abbr, listed_only=True)[0]
     return piece_mass(abbr)
 
 
@@ -89,7 +101,8 @@ def _by_mass(labels: list[str]) -> list[str]:
 
 
 HEAD_LABELS = [NO_HEAD] + _by_mass(HEAD_LABELS[1:])
-_CORE_PIECE_LABELS: list[str] = _core_labels(['core lipids']) + _piece_labels(['quinones', 'carotenoids'])
+_CORE_PIECE_LABELS: list[str] = _core_labels(['core lipids']) + _piece_labels(['quinones']) + \
+    _core_labels(['carotenoids'])
 # core lists by class (pieces.core_class), each sorted by mass
 CORE_CLASSES: dict[str, list[str]] = {
     cls: _by_mass([label for label in _CORE_PIECE_LABELS if core_class(abbreviation(label)) == cls])
@@ -195,6 +208,8 @@ class _StructureFrame(ttk.Frame):
         self.mass_var = tk.StringVar(self, value='')
         self.smiles_var = tk.StringVar(self, value='')
         self.mol: Mol | None = None
+        self.lipid: Lipid | None = None  # the lipid shown, for its characteristic MS2 fragments
+        self._fragment_adduct: str = DEFAULT_ADDUCT  # adduct of the fragments shown
         self._img = None
         self._photo = None
         # errors of the automatic build (e.g. while typing)
@@ -266,9 +281,15 @@ class _StructureFrame(ttk.Frame):
         self.canvas.pack(fill='both', expand=True)
         self.canvas.bind('<Configure>', lambda _: self._show_image())
         right.add(plot, weight=3)
-        self.table = ResultTable(right, ['Adduct', 'm/z'], height=6)
-        right.add(self.table, weight=1)
+        # adducts (left) and the characteristic MS2 fragments of the selected adduct (right)
+        bottom = ttk.PanedWindow(right, orient='horizontal')
+        self.table = ResultTable(bottom, ['Adduct', 'm/z'], height=6)
+        bottom.add(self.table, weight=1)
         send_buttons(self.table.toolbar, send_targets, self._payload).pack(side='right')
+        self.fragments = FragmentPanel(bottom, height=6)
+        bottom.add(self.fragments, weight=3)
+        right.add(bottom, weight=1)
+        self.table.tree.bind('<<TreeviewSelect>>', lambda _: self._show_fragments())
 
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
@@ -302,6 +323,22 @@ class _StructureFrame(ttk.Frame):
         self.smiles_var.set(Chem.MolToSmiles(mol))
         self.table.set_rows([(a, f'{Adduct(a).mass_to_mz(mass):.5f}') for a in ADDUCTS])
         self._draw()
+        self._select_adduct(self._fragment_adduct)
+
+    def _select_adduct(self, adduct: str) -> None:
+        """Select the row of the adduct (shows its fragments), or show the fragments without selection"""
+        for item in self.table.tree.get_children():
+            if self.table.tree.item(item, 'values')[0] == adduct:
+                self.table.tree.selection_set(item)
+                self.table.tree.see(item)
+                return
+        self._show_fragments()
+
+    def _show_fragments(self) -> None:
+        row = self.table.selected_row()
+        if row is not None:
+            self._fragment_adduct = row['Adduct']
+        self.fragments.show(self.lipid, self._fragment_adduct)
 
     def _show_image(self) -> None:
         if self._img is None:
@@ -320,7 +357,10 @@ class _StructureFrame(ttk.Frame):
         row = self.table.selected_row()
         # formula from rdkit may contain charges (e.g. PC is zwitterionic), so remove them
         formula = hill_formula(re.sub(r'[+-]\d*$', '', self.formula_var.get()))
-        return dict(formula=formula) if row is None else dict(formula=formula, adduct=row['Adduct'])
+        payload = dict(formula=formula) if row is None else dict(formula=formula, adduct=row['Adduct'])
+        if self.lipid is not None:
+            payload['lipid'] = self.lipid
+        return payload
 
     def _copy_smiles(self) -> None:
         self.clipboard_clear()
@@ -356,7 +396,7 @@ class AssemblyFrame(_StructureFrame):
         # called with the state of the stepper (settings and steps) to generate all lipids below in the batch tab
         self.send_to_batch: Callable[[dict], None] | None = None
         self._job = 0
-        self.lipid: Lipid | None = None  # the lipid shown (complete or example)
+        # self.lipid: the lipid shown (complete or example)
         self.view_var = tk.StringVar(self, value=VIEWS[0])
         self.placeholders_var = tk.BooleanVar(self, value=True)
         self._build(send_targets)
@@ -473,6 +513,7 @@ class AssemblyFrame(_StructureFrame):
             var.set('')
         self.canvas.delete('all')
         self.table.set_rows([])
+        self.fragments.clear()
         self._set_names([])
 
     def _send_to_batch(self) -> None:
@@ -597,6 +638,10 @@ class IsoprenoidBlocksFrame(_StructureFrame):
             self.status_var.set(f'Could not build: {e}')
             return
         self.status_var.set('')
+        try:
+            self.lipid = Lipid(tuple(h for h in heads if h), core)
+        except Exception:
+            self.lipid = None  # no fragments
         self.show_mol(mol, display_name(heads[0], core, [], head2=heads[1]))
 
 
@@ -630,6 +675,10 @@ class BatchIPLFrame(ttk.Frame):
         # cores are listed by class, the selection is kept when switching between classes
         self.core_class_var = tk.StringVar(self, value=core_class(abbreviation(DEFAULT_CORE_LABEL)))
         self._core_selection: set[str] = {abbreviation(DEFAULT_CORE_LABEL)}
+        # core families: the variants chosen per site (list boxes) and whether only the cores of pieces.json are used
+        self.variant_lbs: dict[str, dict[str, tk.Listbox]] = {}
+        self.listed_only_vars: dict[str, tk.BooleanVar] = {f: tk.BooleanVar(self, value=True) for f in CORE_FAMILIES}
+        self.family_count_vars: dict[str, tk.StringVar] = {f: tk.StringVar(self) for f in CORE_FAMILIES}
         self._build()
         self._update_sections()
 
@@ -714,6 +763,7 @@ class BatchIPLFrame(ttk.Frame):
         add_labeled(iso, 5, 'Archaeol chain C atoms', ttk.Entry(iso, textvariable=self.archaeol_carbons_var, width=14))
         ttk.Checkbutton(iso, text='All regioisomers (otherwise the first per number of rings)',
                         variable=self.all_isomers_var).grid(row=6, column=0, columnspan=2, sticky='w', padx=PAD)
+        self.family_sections = {family: self._family_section(ranges_frame, family) for family in CORE_FAMILIES}
 
         self.run_button = ttk.Button(left, text='Generate', command=self.run)
         self.run_button.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(PAD, 0))
@@ -725,6 +775,48 @@ class BatchIPLFrame(ttk.Frame):
             row=1, column=0, columnspan=2, sticky='w', pady=(PAD, 0))
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
+
+    def _family_section(self, parent, family: str) -> ttk.LabelFrame:
+        """Variants of each site of a core family (all selected), only the cores of pieces.json or all combinations"""
+        section = ttk.LabelFrame(parent, text=f'{family.capitalize()} variants', padding=PAD)
+        sites = BACKBONES[family].sites
+        lists = ttk.Frame(section)
+        lists.pack(fill='both', expand=True)
+        self.variant_lbs[family] = {}
+        for col, (site, spec) in enumerate(sites.items()):
+            frame = ttk.Frame(lists)
+            frame.grid(row=0, column=col, sticky='nsew', padx=(0, PAD))
+            lists.columnconfigure(col, weight=1)
+            ttk.Label(frame, text=site.capitalize()).pack(anchor='w')
+            labels = [value_label('variant', v, site) for v in spec.variants]
+            lb = self._listbox(frame, labels, [v for v in spec.variants], height=min(8, len(labels)))
+            lb.bind('<<ListboxSelect>>', lambda _, f=family: self._update_family_count(f))
+            self.variant_lbs[family][site] = lb
+        row = ttk.Frame(section)
+        row.pack(fill='x', pady=(PAD, 0))
+        ttk.Checkbutton(row, text='Only the compounds of pieces.json', variable=self.listed_only_vars[family],
+                        command=lambda f=family: self._update_family_count(f)).pack(side='left')
+        ttk.Label(row, textvariable=self.family_count_vars[family], foreground='gray').pack(side='right')
+        self._update_family_count(family)
+        return section
+
+    def _family_cores(self, family: str) -> list[str]:
+        """Cores of the family with the selected variants (sites with the same variants, the halves of carotenoids,
+        match in either order)"""
+        sites = BACKBONES[family].sites
+        chosen = [{v.split(SEP)[0] for v in self._selected(self.variant_lbs[family][site])} for site in sites]
+        interchangeable = len(sites) > 1 and len({id(s.variants) for s in sites.values()}) == 1
+
+        def matches(variants: list[str]) -> bool:
+            return all(v in c for v, c in zip(variants, chosen)) or \
+                interchangeable and all(v in c for v, c in zip(reversed(variants), chosen))
+
+        return [core for core in family_cores(family, listed_only=self.listed_only_vars[family].get())
+                if matches([v for _, v in CORE_VARIANTS[core].sites])]
+
+    def _update_family_count(self, family: str) -> None:
+        self.family_count_vars[family].set(f'{len(self._family_cores(family)):,} cores')
+        self._update_sections()
 
     @staticmethod
     def _selected(lb: tk.Listbox) -> list[str]:
@@ -744,18 +836,32 @@ class BatchIPLFrame(ttk.Frame):
                 self.cores_lb.selection_set(idx)
 
     def _selected_cores(self) -> list[str]:
-        """Selected cores of all classes, in the order of the lists"""
+        """Selected cores of all classes, in the order of the lists, core families as their cores with the selected
+        variants"""
+        if not hasattr(self, 'cores_lb'):
+            return []  # while building
         self._sync_core_selection()
-        return [abbreviation(label) for label in CORE_LABELS if abbreviation(label) in self._core_selection]
+        out = []
+        for label in CORE_LABELS:
+            core = abbreviation(label)
+            if core in self._core_selection:
+                out += self._family_cores(core) if core in CORE_FAMILIES else [core]
+        return out
 
     def _update_sections(self) -> None:
-        """Show the ranges that apply to the selected cores"""
+        """Show the ranges and variants that apply to the selected cores"""
+        if not hasattr(self, 'family_sections') or len(self.family_sections) < len(CORE_FAMILIES):
+            return  # while building
+        self._sync_core_selection()
         cores = self._selected_cores()
-        for section in (self.chain_section, self.isoprenoid_section):
+        sections = [self.chain_section, self.isoprenoid_section, *self.family_sections.values()]
+        for section in sections:
             section.pack_forget()
-        for section, visible in ((self.chain_section, any(takes_chains(c) for c in cores)),
-                                 (self.isoprenoid_section, any(c in TETRAETHER_FAMILIES or c == 'AR' for c in cores))):
-            if visible:
+        visible = {self.chain_section: any(takes_chains(c) for c in cores),
+                   self.isoprenoid_section: any(c in TETRAETHER_FAMILIES or c == 'AR' for c in cores)}
+        visible |= {section: family in self._core_selection for family, section in self.family_sections.items()}
+        for section in sections:
+            if visible[section]:
                 section.pack(fill='x', pady=(PAD, 0))
 
     def _show_input(self) -> None:
