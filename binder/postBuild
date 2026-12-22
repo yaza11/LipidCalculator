@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+
+# install LipidCalculator from this repository
+pip install --no-cache-dir .
+
+# start the GUI as soon as the virtual desktop (urlpath=desktop) comes up
+mkdir -p "$HOME/.config/autostart"
+cat > "$HOME/.config/autostart/lipidcalculator.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=LipidCalculator
+Exec=$(command -v lipidcalculator-gui)
+Terminal=false
+DESKTOP

@@ -1,0 +1,11 @@
+# virtual desktop for the tkinter GUI (jupyter-remote-desktop-proxy)
+dbus-x11
+xfce4
+xfce4-panel
+xfce4-session
+xfce4-settings
+xorg
+xubuntu-icon-theme
+fonts-dejavu
+tigervnc-standalone-server
+tigervnc-xorg-extension
