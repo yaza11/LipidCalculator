@@ -12,7 +12,8 @@ from typing import Callable, Container
 
 from LipidCalculator.structures.chains import CHAIN_PATTERN, LIPIDMAPS_CHAIN_PATTERN, Chain
 from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, parse_isoprenoid_spec_chains
-from LipidCalculator.structures.pieces import ABBREVIATION_TO_GROUP, CORE_GROUPS, CORE_VARIANTS, backbone_cores
+from LipidCalculator.structures.pieces import ABBREVIATION_TO_GROUP, CORE_GROUPS, CORE_VARIANTS, backbone_cores, \
+    resolve_core_alias
 from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.structures.lipid import Lipid, NotSupported
 from LipidCalculator.structures.core_variants import SPHINGO_CORES, glycerol_core, sphingoid_core, split_sphingoid_sum
@@ -148,14 +149,15 @@ def _parse_skeleton(cls: str, rest: str, name: str) -> Lipid:
 
 
 def _parse_sterol(cls: str, rest: str, name: str) -> Lipid:
-    """Sterols and sterol esters: the whole name is a core of the database, with the acyl chain after / or ;FA"""
+    """Sterols and sterol esters: the whole name is a core of the database (or a steroid core in LIPID MAPS shorthand,
+    see core_names.steroid_name), with the acyl chain after / or ;FA"""
     parsed_as = f'MS-DIAL {cls}'
     # sterol (ester) skeletons are cores named like the database without the acyl chain
     if (s := re.fullmatch(r'(?P<key>.+?)(?:/|;FA )(?P<chain>' + CHAIN_PATTERN + r')', name)) \
-            and ABBREVIATION_TO_GROUP.get(s['key']) in CORE_GROUPS:
-        return Lipid(core=s['key'], chains=(str(_read_chain(s['chain'])),), parsed_as=parsed_as)
-    if ABBREVIATION_TO_GROUP.get(name) in CORE_GROUPS:
-        return Lipid(core=name, parsed_as=parsed_as)
+            and ABBREVIATION_TO_GROUP.get(core := resolve_core_alias(s['key'])) in CORE_GROUPS:
+        return Lipid(core=core, chains=(str(_read_chain(s['chain'])),), parsed_as=parsed_as)
+    if ABBREVIATION_TO_GROUP.get(core := resolve_core_alias(name)) in CORE_GROUPS:
+        return Lipid(core=core, parsed_as=parsed_as)
     # e.g. names of other conventions with a chain after a space (SE 28:1 18:1)
     raise NotSupported(f'unknown sterol {name}')
 

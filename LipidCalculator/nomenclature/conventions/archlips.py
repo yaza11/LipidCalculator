@@ -21,7 +21,7 @@ from LipidCalculator.nomenclature.modification_prefix import (
 )
 from LipidCalculator.structures.isoprenoid.cores import is_isoprenoid_spec, parse_isoprenoid_spec_chains
 from LipidCalculator.structures.pieces import (
-    ABBREVIATIONS, ABBREVIATION_TO_GROUP, CORE_GROUPS
+    ABBREVIATIONS, ABBREVIATION_TO_GROUP, CORE_GROUPS, resolve_core_alias
 )
 from LipidCalculator.nomenclature import vocabulary
 from LipidCalculator.structures.lipid import Lipid, NotSupported
@@ -107,8 +107,8 @@ def parse(name: str) -> Lipid:
         # isomers that are not in the core table (e.g. position of the head group in GDDs) keep their label
         return Lipid(tuple(heads), **parse_tetraether_core(m['core']),
                      parsed_as='tetraether two heads' if len(heads) == 2 else 'tetraether')
-    if ABBREVIATION_TO_GROUP.get(name) in CORE_GROUPS:
-        return Lipid(core=name, parsed_as='carotenoid / other')
+    if ABBREVIATION_TO_GROUP.get(core := resolve_core_alias(name)) in CORE_GROUPS:
+        return Lipid(core=core, parsed_as='carotenoid / other')
     raise NotSupported(f'{name} is not an ArchLips name')
 
 
